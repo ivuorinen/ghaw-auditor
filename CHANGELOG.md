@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `action.yml` files as belonging to the audited repository.
 - **A job without `runs-on` is no longer recorded as `ubuntu-latest`**, and an
     action manifest with a null `runs:` block no longer raises `AttributeError`.
+- **The disk cache never deserializes stored data.** diskcache unpickled cached
+    rows (CVE-2025-69872, no fixed release); the cache is now a sqlite3 table of
+    strings in an owner-only directory.
 
 ### Added
 
@@ -83,6 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README installs from this repository (`uvx --from
     git+https://github.com/ivuorinen/ghaw-auditor`): `ghaw-auditor` is not
     published on PyPI, so the bare name resolved to whoever registers it.
+- `diskcache` is no longer a dependency; the cache directory now holds
+    `cache.sqlite3` (files from earlier versions are ignored).
 
 ## [1.0.0] - 2025-10-02
 

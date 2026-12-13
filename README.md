@@ -326,7 +326,7 @@ ghaw-auditor validate --policy-file policy.yml --enforce
 - `policy` - Policy validation
 - `renderer` - JSON/Markdown reports
 - `differ` - Baseline comparison
-- `cache` - Disk-based caching
+- `cache` - Disk cache (sqlite3, text values only)
 - `github_client` - HTTP client with retries
 
 **Models (Pydantic):**
