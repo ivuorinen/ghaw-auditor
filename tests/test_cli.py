@@ -1,5 +1,6 @@
 """Integration tests for CLI commands."""
 
+import re
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,21 @@ from typer.testing import CliRunner
 from ghaw_auditor.cli import app
 
 runner = CliRunner()
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m|\x1b\]8;[^\x1b]*\x1b\\")
+
+
+def _flat(output: str) -> str:
+    """Collapse Rich styling, panel borders and line wraps so assertions see one line.
+
+    Rich wraps output at the terminal width (80 under CliRunner), draws error
+    panels with box characters, and highlights numbers and brackets with ANSI
+    codes, so a phrase can be split across lines or interrupted by escapes;
+    assertions compare against this plain form instead.
+    """
+    plain = _ANSI_RE.sub("", output)
+    return " ".join(re.sub(r"[│╭╮╰╯─]", " ", plain).split())
 
 
 def test_scan_command_basic(tmp_path: Path) -> None:
@@ -715,7 +731,7 @@ def test_policy_file_that_is_not_a_mapping_is_rejected(tmp_path: Path) -> None:
     result = runner.invoke(app, ["validate", "--repo", str(repo), "--policy-file", str(policy_file)])
 
     assert result.exit_code != 0
-    assert "must contain a YAML mapping" in result.output
+    assert "must contain a YAML mapping" in _flat(result.output)
 
 
 def test_policy_file_with_wrong_field_type_is_rejected(tmp_path: Path) -> None:
@@ -747,7 +763,7 @@ def test_scan_rejects_bad_policy_file_with_a_specific_message(tmp_path: Path) ->
     )
 
     assert result.exit_code != 0
-    assert "must contain a YAML mapping" in result.output
+    assert "must contain a YAML mapping" in _flat(result.output)
     assert "Scan failed" not in result.output
 
 
