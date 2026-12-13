@@ -45,10 +45,10 @@ def test_audit_service_scan_with_workflow(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
 """
     )
 
@@ -75,10 +75,10 @@ def test_audit_service_scan_with_policy_violations(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@main
 """
     )
 
@@ -123,10 +123,10 @@ def test_audit_service_scan_with_resolver(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
 """
     )
 
@@ -159,13 +159,13 @@ def test_audit_service_scan_analysis(tmp_path: Path) -> None:
         """
 name: CI
 on:
-  - push
-  - pull_request
+    - push
+    - pull_request
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo test
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - run: echo test
 """
     )
 

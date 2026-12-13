@@ -6,18 +6,18 @@ GitHub Actions workflows and actions.
 ## Features
 
 - **Comprehensive Scanning**: Discovers workflows (`.github/workflows/*.yml`)
-  and action manifests (`action.yml`)
+    and action manifests (`action.yml`)
 - **Action Resolution**: Resolves GitHub action references to specific SHAs
-  via GitHub API
+    via GitHub API
 - **Monorepo Support**: Handles monorepo actions like `owner/repo/path@ref`
 - **Policy Validation**: Enforces security and best practice policies
 - **Diff Mode**: Compare current state against baselines to track changes
-  over time
+    over time
 - **Multiple Output Formats**: JSON and Markdown reports
 - **Fast & Cached**: Uses `uv` for dependency management and disk caching
-  for API responses
+    for API responses
 - **Rich Analysis**: Extracts triggers, permissions, secrets, runners,
-  containers, services, and more
+    containers, services, and more
 
 ## Usage (Recommended)
 
@@ -85,12 +85,12 @@ uvx ghaw-auditor scan --repo .
 
 # Full scan with all options
 uvx ghaw-auditor scan \
-  --repo . \
-  --output .audit \
-  --format-type all \
-  --token $GITHUB_TOKEN \
-  --concurrency 8 \
-  --write-baseline
+    --repo . \
+    --output .audit \
+    --format-type all \
+    --token $GITHUB_TOKEN \
+    --concurrency 8 \
+    --write-baseline
 
 # Offline mode (no API calls)
 uvx ghaw-auditor scan --offline --format-type md
@@ -227,12 +227,12 @@ forbid_branch_refs: true          # Forbid branch refs (main, master, etc.)
 require_concurrency_on_pr: true   # PR workflows must have concurrency
 
 allowed_actions:                  # Whitelist
-  - actions/*
-  - github/*
-  - docker/*
+    - actions/*
+    - github/*
+    - docker/*
 
 denied_actions:                   # Blacklist
-  - dangerous/action
+    - dangerous/action
 
 min_permissions: true             # Enforce least-privilege
 ```
@@ -240,11 +240,11 @@ min_permissions: true             # Enforce least-privilege
 **Policy rules:**
 
 - `min_permissions` - Flag `write-all` (error) and workflows that declare no
-  permissions at all (warning, since the token inherits the repository default)
+    permissions at all (warning, since the token inherits the repository default)
 - `require_pinned_actions` - Actions must be pinned to a full SHA (40-char
-  SHA-1 or 64-char SHA-256, either case). Applies to reusable workflow calls too
+    SHA-1 or 64-char SHA-256, either case). Applies to reusable workflow calls too
 - `forbid_branch_refs` - Forbid branch references (main, master, develop, dev).
-  Applies to reusable workflow calls too
+    Applies to reusable workflow calls too
 - `allowed_actions` - Whitelist of allowed actions (glob patterns: `*`, `?`, `[seq]`)
 - `denied_actions` - Blacklist of forbidden actions (same glob syntax)
 - `require_concurrency_on_pr` - PR workflows must set concurrency groups
@@ -353,18 +353,18 @@ uv run -m pytest --cov --cov-report=html
 ### GitHub Actions
 
 ```yaml
-- name: Audit GitHub Actions
-  run: |
-    uvx ghaw-auditor scan --output audit-results
-    uvx ghaw-auditor validate --policy-file policy.yml --enforce
-  env:
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+-   name: Audit GitHub Actions
+    run: |
+        uvx ghaw-auditor scan --output audit-results
+        uvx ghaw-auditor validate --policy-file policy.yml --enforce
+    env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-- name: Upload Audit Results
-  uses: actions/upload-artifact@v4
-  with:
-    name: audit-results
-    path: audit-results/
+-   name: Upload Audit Results
+    uses: actions/upload-artifact@v4
+    with:
+        name: audit-results
+        path: audit-results/
 ```
 
 > **Alternative:** For faster CI runs, cache the installation:
@@ -373,10 +373,10 @@ uv run -m pytest --cov --cov-report=html
 ### Baseline Tracking
 
 ```yaml
-- name: Compare Against Baseline
-  run: |
-    uvx ghaw-auditor scan --diff --baseline .audit/baseline
-    cat .audit/diff/report.diff.md >> $GITHUB_STEP_SUMMARY
+-   name: Compare Against Baseline
+    run: |
+        uvx ghaw-auditor scan --diff --baseline .audit/baseline
+        cat .audit/diff/report.diff.md >> $GITHUB_STEP_SUMMARY
 ```
 
 ## Examples
@@ -444,16 +444,16 @@ Optional `auditor.yaml` in repo root:
 
 ```yaml
 exclude_paths:
-  - "**/node_modules/**"
-  - "**/vendor/**"
+    - "**/node_modules/**"
+    - "**/vendor/**"
 
 cache:
-  dir: ~/.cache/ghaw-auditor
-  ttl: 3600  # 1 hour
+    dir: ~/.cache/ghaw-auditor
+    ttl: 3600  # 1 hour
 
 policies:
-  require_pinned_actions: true
-  forbid_branch_refs: true
+    require_pinned_actions: true
+    forbid_branch_refs: true
 ```
 
 ## Troubleshooting

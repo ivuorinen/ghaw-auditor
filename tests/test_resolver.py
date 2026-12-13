@@ -20,8 +20,8 @@ def mock_github_client() -> Mock:
 name: Test Action
 description: A test action
 runs:
-  using: node20
-  main: index.js
+    using: node20
+    main: index.js
 """
     return client
 
@@ -72,11 +72,11 @@ def test_resolve_local_action(mock_github_client: Mock, temp_cache: Cache, tmp_p
         """name: Custom Action
 description: Local action
 runs:
-  using: composite
-  steps:
-    - name: Test step
-      run: echo test
-      shell: bash
+    using: composite
+    steps:
+        -   name: Test step
+            run: echo test
+            shell: bash
 """
     )
 
@@ -490,10 +490,10 @@ def test_resolve_action_local_type(mock_github_client: Mock, temp_cache: Cache, 
 name: My Action
 description: Test action
 runs:
-  using: composite
-  steps:
-    - run: echo test
-      shell: bash
+    using: composite
+    steps:
+        -   run: echo test
+            shell: bash
 """)
 
     resolver = Resolver(mock_github_client, temp_cache, tmp_path)
@@ -522,10 +522,10 @@ def test_resolve_local_action_file_path_success(mock_github_client: Mock, temp_c
 name: File Path Action
 description: Test action via file path
 runs:
-  using: composite
-  steps:
-    - run: echo test
-      shell: bash
+    using: composite
+    steps:
+        -   run: echo test
+            shell: bash
 """)
 
     resolver = Resolver(mock_github_client, temp_cache, tmp_path)

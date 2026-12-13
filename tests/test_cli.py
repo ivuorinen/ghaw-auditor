@@ -158,10 +158,10 @@ def test_scan_command_with_violations(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@main
 """
     )
 
@@ -194,10 +194,10 @@ def test_scan_command_with_enforcement(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@main
 """
     )
 
@@ -351,10 +351,10 @@ def test_validate_command_with_violations(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@main
 """
     )
 
@@ -374,10 +374,10 @@ def test_validate_command_with_enforcement(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@main
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@main
 """
     )
 
@@ -398,12 +398,12 @@ def test_validate_command_no_violations(tmp_path: Path) -> None:
 name: CI
 on: push
 permissions:
-  contents: read
+    contents: read
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@a81bbbf8298c0fa03ea29cdc473d45769f953675
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@a81bbbf8298c0fa03ea29cdc473d45769f953675
 """
     )
 
@@ -526,10 +526,10 @@ def test_scan_command_with_resolver_exception(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
 """
     )
 
@@ -558,11 +558,11 @@ def test_inventory_command_with_actions(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
 """
     )
 
@@ -584,10 +584,10 @@ def test_validate_command_with_policy_file(tmp_path: Path) -> None:
 name: CI
 on: push
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
 """
     )
 

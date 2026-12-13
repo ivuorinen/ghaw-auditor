@@ -29,15 +29,15 @@ calls only `scanner`, `parser`, `analyzer`, `resolver` and `validator`:
 ```text
 scanner.find_workflows ─┐
                         ├─> parser.parse_workflow ─> analyzer.deduplicate_actions
-scanner.find_actions ───┘                                    │
-                                                             v
-                                              resolver.resolve_actions (network)
-                                                             │
-                              analyzer.analyze_workflows <───┤
-                              validator.validate        <────┘
-                                        │
-                                        v
-                                   ScanResult
+scanner.find_actions ───┘                                           │
+                                                                    v
+                                            resolver.resolve_actions (network)
+                                                                    │
+                                        analyzer.analyze_workflows <┤
+                                        validator.validate         <┘
+                                                │
+                                                v
+                                            ScanResult
 ```
 
 Rendering and diffing are **not** part of the service pipeline. `cli.scan`
@@ -46,7 +46,7 @@ constructs `Renderer` directly and calls `_handle_diff_mode`, which builds a
 
 ```text
 ScanResult ──> cli.scan ──> Renderer.render_json / render_markdown
-                       └──> _handle_diff_mode ──> DiffService ──> Differ
+                        └─> _handle_diff_mode ──> DiffService ──> Differ
 ```
 
 ## Verified invariants
@@ -62,7 +62,7 @@ Measured across all 14 modules (`__init__`, `analyzer`, `cache`, `cli`,
 | `models` imports nothing from the package (leaf contract layer) | **holds** |
 | `github_client` / `cache` import nothing from the package | **holds** |
 | `scanner` imports nothing from the package | **holds** |
-| Infrastructure is injected, never constructed by pipeline components | **holds** — only `factory` constructs `GitHubClient`/`Cache` |
+| Pipeline components never construct infrastructure | **holds** — only `factory` builds `GitHubClient`/`Cache` |
 
 Full measured graph — every one of the 14 modules:
 
@@ -106,12 +106,12 @@ already exists), not a parallel construction path.
 ## Rules this profile implies
 
 1. A new pipeline component belongs at L3, imports only `models`, and is wired
-   in `factory.create`.
+    in `factory.create`.
 2. Nothing below L1 may import `factory` or `cli`.
 3. `models` stays free of package imports and of behaviour beyond validation and
-   `canonical_key`-style derivations.
+    `canonical_key`-style derivations.
 4. Objects owning OS resources (`Cache`, `GitHubClient`) are created only in the
-   composition root, so that root owns closing them.
+    composition root, so that root owns closing them.
 5. New CLI commands route through `AuditServiceFactory`, not direct construction.
 6. Output concerns (`Renderer`, `Differ`) stay outside `AuditService.scan`; the
-   service returns a `ScanResult` and the caller decides how to present it.
+    service returns a `ScanResult` and the caller decides how to present it.

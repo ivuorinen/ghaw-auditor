@@ -193,8 +193,8 @@ def test_extract_secrets() -> None:
     parser = Parser(Path.cwd())
     content = """
     env:
-      TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      API_KEY: ${{ secrets.API_KEY }}
+        TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        API_KEY: ${{ secrets.API_KEY }}
     """
     secrets = parser._extract_secrets(content)
 
@@ -652,15 +652,15 @@ def test_parse_workflow_with_boolean_and_number_env(tmp_path: Path) -> None:
 name: Test
 on: push
 env:
-  STRING_VAR: "hello"
-  BOOL_VAR: true
-  NUMBER_VAR: 42
-  FLOAT_VAR: 3.14
+    STRING_VAR: "hello"
+    BOOL_VAR: true
+    NUMBER_VAR: 42
+    FLOAT_VAR: 3.14
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo test
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - run: echo test
 """
     )
 
