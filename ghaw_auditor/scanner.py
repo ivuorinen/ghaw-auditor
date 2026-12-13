@@ -12,18 +12,6 @@ logger = logging.getLogger(__name__)
 class Scanner:
     """Scans repository for workflow and action files."""
 
-    WORKFLOW_PATTERNS = [
-        ".github/workflows/*.yml",
-        ".github/workflows/*.yaml",
-    ]
-
-    ACTION_PATTERNS = [
-        "**/action.yml",
-        "**/action.yaml",
-        ".github/actions/*/action.yml",
-        ".github/actions/*/action.yaml",
-    ]
-
     # Never descended into: these hold no first-party actions and contain the
     # vast majority of a checkout's directory entries.
     SKIP_DIRS = frozenset(

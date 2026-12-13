@@ -243,14 +243,3 @@ class WorkflowDiff(BaseModel):
     path: str
     status: str  # added, removed, modified, unchanged
     changes: list[DiffEntry] = Field(default_factory=list)
-
-
-class AuditReport(BaseModel):
-    """Complete audit report."""
-
-    generated_at: datetime
-    repository: str
-    commit_sha: str | None = None
-    actions: dict[str, ActionManifest]
-    workflows: dict[str, WorkflowMeta]
-    policy_violations: list[dict[str, Any]] = Field(default_factory=list)
