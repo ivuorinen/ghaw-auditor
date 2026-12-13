@@ -10,22 +10,22 @@ authors = [
     {name = "Ismo Vuorinen", email = "ismo@ivuorinen.net"}
 ]
 dependencies = [
-    "typer>=0.27.0",
+    "typer>=0.29.0",
     "rich>=15.0.0",
-    "httpx>=0.28.0",
-    "pydantic>=2.13.0",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.0",
     "ruamel.yaml>=0.19.0",
-    "platformdirs>=4.11.0",
+    "platformdirs>=4.14.0",
     "diskcache>=5.6.0",
-    "tenacity>=9.1.0",
+    "tenacity>=9.2.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=9.1.0",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "mypy>=2.3.0",
-    "ruff>=0.16.0",
+    "mypy>=2.4.0",
+    "ruff>=0.17.0",
 ]
 
 [project.scripts]

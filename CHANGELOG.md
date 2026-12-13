@@ -75,6 +75,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GitHubClient`: the `elif 400 <= status_code < 600` log arm is now `else`.
     It is reached only from `raise_for_status`, so the code is 4xx/5xx by
     construction.
+- Minimum dependency versions raised to the current releases: `typer>=0.29.0`,
+    `httpx>=0.29.0`, `pydantic>=2.14.0`, `platformdirs>=4.14.0`,
+    `tenacity>=9.2.0`; dev extras `pytest>=9.2.0`, `mypy>=2.4.0`,
+    `ruff>=0.17.0`. Typer 0.29 validates parameters through Pydantic and prints
+    typed metavars in `--help` (`<path>`, `<bool>`, `<list[str]>`).
 - README installs from this repository (`uvx --from
     git+https://github.com/ivuorinen/ghaw-auditor`): `ghaw-auditor` is not
     published on PyPI, so the bare name resolved to whoever registers it.
