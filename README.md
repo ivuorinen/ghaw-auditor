@@ -21,23 +21,34 @@ GitHub Actions workflows and actions.
 
 ## Usage (Recommended)
 
-Run directly with `uvx` without installation:
+Run directly from this repository with `uvx`, without installation:
+
+```bash
+alias ghaw-auditor='uvx --from git+https://github.com/ivuorinen/ghaw-auditor ghaw-auditor'
+```
+
+> **Why `--from`:** `ghaw-auditor` is not published on PyPI. A bare
+> `uvx ghaw-auditor` or `pip install ghaw-auditor` resolves the name from
+> PyPI, where anyone could register it. Always install from this repository,
+> and in CI pin the source to a commit SHA, as you would an action.
+
+The examples below use that alias:
 
 ```bash
 # Scan current directory
-uvx ghaw-auditor scan
+ghaw-auditor scan
 
 # Scan specific repository
-uvx ghaw-auditor scan --repo /path/to/repo
+ghaw-auditor scan --repo /path/to/repo
 
 # With GitHub token for better rate limits
-GITHUB_TOKEN=ghp_xxx uvx ghaw-auditor scan --repo /path/to/repo
+GITHUB_TOKEN=ghp_xxx ghaw-auditor scan --repo /path/to/repo
 
 # List unique actions
-uvx ghaw-auditor inventory --repo /path/to/repo
+ghaw-auditor inventory --repo /path/to/repo
 
 # Validate against policy
-uvx ghaw-auditor validate --policy-file policy.yml --enforce
+ghaw-auditor validate --policy-file policy.yml --enforce
 ```
 
 > **Note:** `uvx` runs the tool directly without installation.
@@ -52,19 +63,23 @@ uvx ghaw-auditor validate --policy-file policy.yml --enforce
 # Install uv if you don't have it
 curl -LsSf https://astral.sh/uv/install.sh | sh
 
-# Clone and install
-git clone <repo-url>
-cd ghaw_auditor
-uv sync
+# Install the CLI from this repository
+uv tool install git+https://github.com/ivuorinen/ghaw-auditor
+```
 
-# Install in editable mode
-uv pip install -e .
+### From a clone
+
+```bash
+git clone https://github.com/ivuorinen/ghaw-auditor.git
+cd ghaw-auditor
+uv sync --extra dev
+uv run ghaw-auditor --help
 ```
 
 ### Using pipx
 
 ```bash
-pipx install .
+pipx install git+https://github.com/ivuorinen/ghaw-auditor
 ```
 
 > **When to install:** Install locally if you use the tool frequently,
@@ -72,8 +87,8 @@ pipx install .
 
 ## Commands
 
-> **Note:** Examples use `uvx ghaw-auditor`.
-> If installed locally, use `ghaw-auditor` directly.
+> **Note:** Examples use the `ghaw-auditor` alias defined in
+> [Usage](#usage-recommended), or the installed command.
 
 ### `scan` - Full Analysis
 
@@ -81,10 +96,10 @@ Analyzes workflows, resolves actions, generates reports.
 
 ```bash
 # Basic scan
-uvx ghaw-auditor scan --repo .
+ghaw-auditor scan --repo .
 
 # Full scan with all options
-uvx ghaw-auditor scan \
+ghaw-auditor scan \
     --repo . \
     --output .audit \
     --format-type all \
@@ -93,7 +108,7 @@ uvx ghaw-auditor scan \
     --write-baseline
 
 # Offline mode (no API calls)
-uvx ghaw-auditor scan --offline --format-type md
+ghaw-auditor scan --offline --format-type md
 ```
 
 **Options:**
@@ -117,7 +132,7 @@ uvx ghaw-auditor scan --offline --format-type md
 Print deduplicated action inventory.
 
 ```bash
-uvx ghaw-auditor inventory --repo /path/to/repo
+ghaw-auditor inventory --repo /path/to/repo
 
 # Output:
 # Unique Actions: 15
@@ -132,10 +147,10 @@ Validate workflows against policies.
 
 ```bash
 # Validate with default policy
-uvx ghaw-auditor validate --repo .
+ghaw-auditor validate --repo .
 
 # Validate with custom policy
-uvx ghaw-auditor validate --policy-file policy.yml --enforce
+ghaw-auditor validate --policy-file policy.yml --enforce
 ```
 
 **Options:**
@@ -159,10 +174,10 @@ Track changes over time by comparing against baselines.
 
 ```bash
 # Create initial baseline
-uvx ghaw-auditor scan --write-baseline --output .audit
+ghaw-auditor scan --write-baseline --output .audit
 
 # Later, compare against baseline
-uvx ghaw-auditor scan --diff --baseline .audit/baseline
+ghaw-auditor scan --output .audit --diff --baseline .audit/baseline
 
 # Output: .audit/diff/report.diff.md
 ```
@@ -196,7 +211,7 @@ The tool generates structured reports in the output directory:
 - Summary (workflow count, action count, violations)
 - Analysis (triggers, runners, secrets, permissions)
 - Per-workflow details (jobs, actions used, configuration)
-- Action inventory with inputs/outputs
+- Action inventory with inputs
 - Policy violations
 
 ### Example Output
@@ -212,8 +227,6 @@ The tool generates structured reports in the output directory:
 │   ├── workflows.json
 │   └── meta.json
 └── diff/
-    ├── actions.diff.json
-    ├── workflows.diff.json
     └── report.diff.md
 ```
 
@@ -259,10 +272,10 @@ have no per-action form.
 
 ```bash
 # Warn on violations
-uvx ghaw-auditor validate --policy-file policy.yml
+ghaw-auditor validate --policy-file policy.yml
 
 # Fail CI on violations
-uvx ghaw-auditor validate --policy-file policy.yml --enforce
+ghaw-auditor validate --policy-file policy.yml --enforce
 # Exit code: 0 (pass), 1 (violations), 2 (error)
 ```
 
@@ -352,30 +365,37 @@ uv run -m pytest --cov --cov-report=html
 
 ### GitHub Actions
 
+Pin the tool to a commit of this repository, the same way you pin actions
+(replace `<commit-sha>` with a full SHA):
+
 ```yaml
 -   name: Audit GitHub Actions
-    run: |
-        uvx ghaw-auditor scan --output audit-results
-        uvx ghaw-auditor validate --policy-file policy.yml --enforce
     env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GHAW_AUDITOR: git+https://github.com/ivuorinen/ghaw-auditor@<commit-sha>
+    run: |
+        uvx --from "$GHAW_AUDITOR" ghaw-auditor scan --output audit-results
+        uvx --from "$GHAW_AUDITOR" ghaw-auditor validate --policy-file policy.yml --enforce
 
 -   name: Upload Audit Results
-    uses: actions/upload-artifact@v4
+    uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
     with:
         name: audit-results
         path: audit-results/
 ```
 
-> **Alternative:** For faster CI runs, cache the installation:
-> `pip install ghaw-auditor` then use `ghaw-auditor` directly.
+> **Alternative:** For faster CI runs, install once:
+> `uv tool install "git+https://github.com/ivuorinen/ghaw-auditor@<commit-sha>"`
+> then use `ghaw-auditor` directly.
 
 ### Baseline Tracking
 
 ```yaml
 -   name: Compare Against Baseline
+    env:
+        GHAW_AUDITOR: git+https://github.com/ivuorinen/ghaw-auditor@<commit-sha>
     run: |
-        uvx ghaw-auditor scan --diff --baseline .audit/baseline
+        uvx --from "$GHAW_AUDITOR" ghaw-auditor scan --output .audit --diff --baseline .audit/baseline
         cat .audit/diff/report.diff.md >> $GITHUB_STEP_SUMMARY
 ```
 
@@ -384,7 +404,7 @@ uv run -m pytest --cov --cov-report=html
 ### Analyze a Repository
 
 ```bash
-uvx ghaw-auditor scan --repo ~/projects/myrepo
+ghaw-auditor scan --repo ~/projects/myrepo
 ```
 
 Output:
@@ -404,10 +424,10 @@ Generating reports...
 
 ```bash
 # Day 1: Create baseline
-uvx ghaw-auditor scan --write-baseline
+ghaw-auditor scan --write-baseline
 
 # Day 7: Check for changes
-uvx ghaw-auditor scan --diff --baseline .ghaw-auditor/baseline
+ghaw-auditor scan --diff --baseline .ghaw-auditor/baseline
 
 # View diff
 cat .ghaw-auditor/diff/report.diff.md
@@ -417,10 +437,10 @@ cat .ghaw-auditor/diff/report.diff.md
 
 ```bash
 # Check for unpinned actions
-uvx ghaw-auditor validate --enforce
+ghaw-auditor validate --enforce
 
 # Output:
-# [ERROR] .github/workflows/ci.yml: Action actions/checkout
+# ERROR .github/workflows/ci.yml: Action actions/checkout
 # is not pinned to SHA: v4
 # Policy enforcement failed: 1 errors
 ```
@@ -428,7 +448,7 @@ uvx ghaw-auditor validate --enforce
 ### Generate Inventory
 
 ```bash
-uvx ghaw-auditor inventory --repo . > actions-inventory.txt
+ghaw-auditor inventory --repo . > actions-inventory.txt
 ```
 
 ## Performance
@@ -463,27 +483,27 @@ policies:
 ```bash
 # Set GitHub token for higher rate limits
 export GITHUB_TOKEN=ghp_xxx
-uvx ghaw-auditor scan
+ghaw-auditor scan
 ```
 
 ### Large Repositories
 
 ```bash
 # Increase concurrency
-uvx ghaw-auditor scan --concurrency 10
+ghaw-auditor scan --concurrency 10
 
 # Use offline mode for local analysis
-uvx ghaw-auditor scan --offline
+ghaw-auditor scan --offline
 ```
 
 ### Debugging
 
 ```bash
 # Verbose output
-uvx ghaw-auditor scan --verbose
+ghaw-auditor scan --verbose
 
 # JSON logging for CI
-uvx ghaw-auditor scan --log-json
+ghaw-auditor scan --log-json
 ```
 
 ## License

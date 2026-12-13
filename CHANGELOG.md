@@ -75,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GitHubClient`: the `elif 400 <= status_code < 600` log arm is now `else`.
     It is reached only from `raise_for_status`, so the code is 4xx/5xx by
     construction.
+- README installs from this repository (`uvx --from
+    git+https://github.com/ivuorinen/ghaw-auditor`): `ghaw-auditor` is not
+    published on PyPI, so the bare name resolved to whoever registers it.
 
 ## [1.0.0] - 2025-10-02
 
