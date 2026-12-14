@@ -472,6 +472,26 @@ def test_diff_report_renders_changes_with_a_none_side(tmp_path: Path) -> None:
     assert "- Old: `None`" not in text
 
 
+def test_diff_report_keeps_each_changed_value_in_one_code_span(tmp_path: Path) -> None:
+    """A value holding backticks or newlines stays one code span on one line.
+
+    In a single-backtick span, a description's own backtick closed the span
+    early and its newline continued the list item as text: markdownlint MD005,
+    MD007, MD032, MD034 and MD038.
+    """
+    differ = Differ(tmp_path / "baseline")
+    old_act = ActionManifest(name="A", description="Uses `x`\n\nsee https://e.com")
+    new_act = ActionManifest(name="A", description="Uses ``y``")
+
+    report = tmp_path / "r.md"
+    differ.render_diff_markdown([], differ.diff_actions({"a@v1": old_act}, {"a@v1": new_act}), report)
+    content = report.read_text()
+
+    assert "#### `a@v1`\n" in content
+    assert "  - Old: ``Uses `x` see https://e.com``\n" in content
+    assert "  - New: ``` Uses ``y`` ```\n" in content
+
+
 def test_diff_report_renders_changes_with_the_opposite_none_side(tmp_path: Path) -> None:
     """The mirror of the previous test: value removed, and value added.
 

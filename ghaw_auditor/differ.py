@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from ghaw_auditor import __version__
+from ghaw_auditor.markdown import code, text
 from ghaw_auditor.models import (
     ActionDiff,
     ActionManifest,
@@ -306,25 +307,25 @@ class Differ:
         if added_wfs:
             f.write("### Added Workflows\n\n")
             for diff in added_wfs:
-                f.write(f"- `{diff.path}`\n")
+                f.write(f"- {code(diff.path)}\n")
             f.write("\n")
 
         if removed_wfs:
             f.write("### Removed Workflows\n\n")
             for diff in removed_wfs:
-                f.write(f"- `{diff.path}`\n")
+                f.write(f"- {code(diff.path)}\n")
             f.write("\n")
 
         if modified_wfs:
             f.write("### Modified Workflows\n\n")
             for diff in modified_wfs:
-                f.write(f"#### {diff.path}\n\n")
+                f.write(f"#### {code(diff.path)}\n\n")
                 for change in diff.changes:
-                    f.write(f"- **{change.field}** changed\n")
+                    f.write(f"- **{text(change.field)}** changed\n")
                     if change.old_value is not None:
-                        f.write(f"  - Old: `{change.old_value}`\n")
+                        f.write(f"  - Old: {code(change.old_value)}\n")
                     if change.new_value is not None:
-                        f.write(f"  - New: `{change.new_value}`\n")
+                        f.write(f"  - New: {code(change.new_value)}\n")
                 f.write("\n")
 
     def _write_action_changes(self, f: TextIO, action_diffs: list[ActionDiff]) -> None:
@@ -342,25 +343,25 @@ class Differ:
         if added_actions:
             f.write("### Added Actions\n\n")
             for diff in added_actions:
-                f.write(f"- `{diff.key}`\n")
+                f.write(f"- {code(diff.key)}\n")
             f.write("\n")
 
         if removed_actions:
             f.write("### Removed Actions\n\n")
             for diff in removed_actions:
-                f.write(f"- `{diff.key}`\n")
+                f.write(f"- {code(diff.key)}\n")
             f.write("\n")
 
         if modified_actions:
             f.write("### Modified Actions\n\n")
             for diff in modified_actions:
-                f.write(f"#### {diff.key}\n\n")
+                f.write(f"#### {code(diff.key)}\n\n")
                 for change in diff.changes:
-                    f.write(f"- **{change.field}** changed\n")
+                    f.write(f"- **{text(change.field)}** changed\n")
                     if change.old_value is not None:
-                        f.write(f"  - Old: `{change.old_value}`\n")
+                        f.write(f"  - Old: {code(change.old_value)}\n")
                     if change.new_value is not None:
-                        f.write(f"  - New: `{change.new_value}`\n")
+                        f.write(f"  - New: {code(change.new_value)}\n")
                 f.write("\n")
 
     def render_diff_markdown(
@@ -370,7 +371,9 @@ class Differ:
 
         Every block ends with one blank line (markdownlint MD012 allows no more).
         The report is built in memory so the last block's blank line can be
-        dropped: the file ends with a single newline.
+        dropped: the file ends with a single newline. Paths, keys and changed
+        values go through ``markdown.text`` or ``markdown.code``: a description
+        holding a backtick or a newline broke the code span it was put in.
         """
         f = io.StringIO()
         f.write("# Audit Diff Report\n\n")

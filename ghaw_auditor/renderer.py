@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
+from ghaw_auditor.markdown import code, text
 from ghaw_auditor.models import ActionManifest, ActionRef, ActionType, JobMeta, Violation, WorkflowMeta
 
 logger = logging.getLogger(__name__)
@@ -160,7 +161,7 @@ class Renderer:
             secrets = analysis["secrets"].get("secrets", [])
             if secrets:
                 for secret in sorted(secrets):
-                    f.write(f"- `{secret}`\n")
+                    f.write(f"- {code(secret)}\n")
                 f.write("\n")
 
     @staticmethod
@@ -168,7 +169,7 @@ class Renderer:
         """Write a subsection listing each name with its count, sorted by name."""
         f.write(f"### {title}\n\n")
         for name, count in sorted(counts.items()):
-            f.write(f"- `{name}`: {count}\n")
+            f.write(f"- {code(name)}: {count}\n")
         f.write("\n")
 
     @staticmethod
@@ -199,11 +200,11 @@ class Renderer:
         action links to its inventory entry only when it has one: an unresolved
         action or a reusable workflow call has no anchor to point at.
         """
-        f.write(f"- **{job_name}**\n")
+        f.write(f"- **{text(job_name)}**\n")
         if job.uses:
-            f.write(f"  - Reusable workflow: `{job.uses}`\n")
+            f.write(f"  - Reusable workflow: {code(job.uses)}\n")
         else:
-            f.write(f"  - Runner: `{job.runs_on}`\n")
+            f.write(f"  - Runner: {code(job.runs_on)}\n")
 
         if job.permissions:
             active_perms = {k: v for k, v in job.permissions.model_dump(mode="json").items() if v is not None}
@@ -232,7 +233,7 @@ class Renderer:
                     type_label = "Reusable Workflow"
                     display_name = action_ref.path or action_key
 
-                name = f"[{display_name}](#{anchor})" if anchor else display_name
+                name = f"[{code(display_name)}](#{anchor})" if anchor else code(display_name)
                 f.write(f"    - {name} ({type_label})\n")
 
     def _write_workflows(
@@ -245,9 +246,9 @@ class Renderer:
         """Write workflows section to markdown file."""
         f.write("## Workflows\n\n")
         for path, workflow in sorted(workflows.items()):
-            f.write(f'### <a id="{workflow_anchors[path]}"></a>{workflow.name}\n\n')
-            f.write(f"**Path:** `{path}`\n\n")
-            f.write(f"**Triggers:** {', '.join(f'`{t}`' for t in workflow.triggers)}\n\n")
+            f.write(f'### <a id="{workflow_anchors[path]}"></a>{text(workflow.name)}\n\n')
+            f.write(f"**Path:** {code(path)}\n\n")
+            f.write(f"**Triggers:** {', '.join(code(t) for t in workflow.triggers)}\n\n")
             f.write(f"**Jobs:** {len(workflow.jobs)}\n\n")
 
             if workflow.jobs:
@@ -260,18 +261,19 @@ class Renderer:
         self, f: TextIO, key: str, action: ActionManifest, action_ref_map: dict[str, ActionRef], anchor: str
     ) -> None:
         """Write action header with key and repository info."""
-        f.write(f'### <a id="{anchor}"></a>{action.name}\n\n')
-        f.write(f"**Key:** `{key}`\n\n")
+        f.write(f'### <a id="{anchor}"></a>{text(action.name)}\n\n')
+        f.write(f"**Key:** {code(key)}\n\n")
 
         if key in action_ref_map:
-            repo_url = self._get_action_repo_url(action_ref_map[key])
+            ref = action_ref_map[key]
+            repo_url = self._get_action_repo_url(ref)
             if repo_url:
-                f.write(f"**Repository:** [{action_ref_map[key].owner}/{action_ref_map[key].repo}]({repo_url})\n\n")
-            elif action_ref_map[key].type == ActionType.LOCAL:
+                f.write(f"**Repository:** [{code(f'{ref.owner}/{ref.repo}')}]({repo_url})\n\n")
+            elif ref.type == ActionType.LOCAL:
                 f.write("**Type:** Local Action\n\n")
 
         if action.description:
-            f.write(f"{action.description}\n\n")
+            f.write(f"{text(action.description)}\n\n")
 
     def _write_workflows_using_action(
         self, f: TextIO, key: str, workflows: dict[str, WorkflowMeta], workflow_anchors: dict[str, str]
@@ -293,7 +295,7 @@ class Renderer:
             f.write("<details>\n")
             f.write("<summary><b>Used in Workflows</b></summary>\n\n")
             for workflow_path, workflow_name in sorted(workflows_using_action):
-                f.write(f"- [{workflow_name}](#{workflow_anchors[workflow_path]}) (`{workflow_path}`)\n")
+                f.write(f"- [{text(workflow_name)}](#{workflow_anchors[workflow_path]}) ({code(workflow_path)})\n")
             f.write("\n</details>\n\n")
 
     def _write_action_inputs(self, f: TextIO, action: ActionManifest) -> None:
@@ -303,7 +305,8 @@ class Renderer:
             f.write("<summary><b>Inputs</b></summary>\n\n")
             for inp in action.inputs.values():
                 req = "required" if inp.required else "optional"
-                f.write(f"- `{inp.name}` ({req}): {inp.description or 'No description'}\n")
+                description = text(inp.description) if inp.description else "No description"
+                f.write(f"- {code(inp.name)} ({req}): {description}\n")
             f.write("\n</details>\n\n")
 
     def _write_actions_inventory(
@@ -339,8 +342,8 @@ class Renderer:
         for violation in violations:
             severity = violation["severity"].upper()
             f.write(f"### [{severity}] {violation['rule']}\n\n")
-            f.write(f"**Workflow:** `{violation['workflow']}`\n\n")
-            f.write(f"{violation['message']}\n\n")
+            f.write(f"**Workflow:** {code(violation['workflow'])}\n\n")
+            f.write(f"{text(violation['message'])}\n\n")
 
     def _write_unresolved(self, f: TextIO, unresolved: dict[str, str]) -> None:
         """List actions the scan could not resolve, with the reason for each."""
@@ -350,7 +353,7 @@ class Renderer:
         f.write("## Unresolved Actions\n\n")
         f.write(f"{len(unresolved)} action(s) could not be resolved and are missing from the inventory above.\n\n")
         for key, reason in sorted(unresolved.items()):
-            f.write(f"- `{key}`: {reason}\n")
+            f.write(f"- {code(key)}: {text(reason)}\n")
         f.write("\n")
 
     def render_markdown(
@@ -368,6 +371,8 @@ class Renderer:
         MD012). The report is built in memory so the last block's blank line can
         be dropped: the file ends with a single newline. It opens with
         ``MARKDOWNLINT_HTML``, which names the HTML elements the report writes.
+        Every string taken from a repository or an action manifest goes through
+        ``markdown.text`` or ``markdown.code``, so it cannot add structure.
         """
         report_file = self.output_dir / "report.md"
         workflow_anchors = self._anchors("workflow", workflows)

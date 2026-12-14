@@ -173,7 +173,7 @@ def test_render_markdown_with_actions_used(tmp_path: Path) -> None:
     content = report_file.read_text()
     # The action is not in the inventory, so there is no anchor to link to.
     assert "Actions used:" in content
-    assert "    - actions/checkout (GitHub)\n" in content
+    assert "    - `actions/checkout` (GitHub)\n" in content
     assert "](#action-" not in content
 
 
@@ -318,7 +318,7 @@ def test_render_markdown_with_repo_urls(tmp_path: Path) -> None:
 
     # Should have repository link
     assert "https://github.com/actions/setup-node" in content
-    assert "[actions/setup-node](https://github.com/actions/setup-node)" in content
+    assert "[`actions/setup-node`](https://github.com/actions/setup-node)" in content
 
 
 def test_render_markdown_with_details_tags(tmp_path: Path) -> None:
@@ -406,7 +406,7 @@ def test_render_markdown_with_job_action_links(tmp_path: Path) -> None:
 
     # Should have action link in jobs section
     assert "Actions used:" in content
-    assert "[actions/checkout](#action-actions-checkout-v4) (GitHub)" in content
+    assert "[`actions/checkout`](#action-actions-checkout-v4) (GitHub)" in content
 
 
 def test_anchors_keep_the_ref_and_number_repeats() -> None:
@@ -635,7 +635,7 @@ def test_render_markdown_with_local_action_without_path(tmp_path: Path) -> None:
 
     # Should show "local" as display name when path is None; nothing to link to
     assert "Actions used:" in content
-    assert "    - local (Local)\n" in content
+    assert "    - `local` (Local)\n" in content
 
 
 def test_render_markdown_with_local_action_in_inventory(tmp_path: Path) -> None:
@@ -938,3 +938,33 @@ def test_markdown_report_declares_exactly_the_html_it_writes(tmp_path: Path) -> 
     config = json.loads(MARKDOWNLINT_HTML.removeprefix("<!-- markdownlint-configure-file").removesuffix("-->"))
     assert report.splitlines()[0] == MARKDOWNLINT_HTML
     assert set(re.findall(r"</?([a-z]+)", report)) == set(config["MD033"]["allowed_elements"])
+
+
+def test_copied_text_cannot_change_the_report_structure(tmp_path: Path) -> None:
+    """Text from a manifest, a workflow or an error renders as written, on one line.
+
+    A description with a leading ``#``, a list line, a blank line, a tab or a
+    trailing space, or a name holding ``<tag>`` or ``*``, became report
+    structure: markdownlint MD009, MD010, MD012, MD022, MD025, MD032, MD033 and
+    MD034 (the bare URL).
+    """
+    from ghaw_auditor.models import ActionInput
+
+    action = ActionManifest(
+        name="Check <out>",
+        description="# Title\n- item\n\nSee https://example.com\t",
+        inputs={"token": ActionInput(name="token", description="Line one.  \n\nLine two\n")},
+    )
+    workflow = WorkflowMeta(name="CI *v2*", path="ci.yml", triggers=["push"])
+    unresolved = {"a/b@v1": "404 at https://api.github.com/x"}
+
+    Renderer(tmp_path).render_markdown({"ci.yml": workflow}, {"x/y@v1": action}, [], {}, unresolved)
+
+    report = (tmp_path / "report.md").read_text()
+    assert '### <a id="workflow-ci-yml"></a>CI \\*v2\\*\n' in report
+    assert '### <a id="action-x-y-v1"></a>Check \\<out\\>\n' in report
+    assert "\n\\# Title \\- item See https\\:\\/\\/example\\.com\n" in report
+    assert "- `token` (optional): Line one\\. Line two\n" in report
+    assert "- `a/b@v1`: 404 at https\\:\\/\\/api\\.github\\.com\\/x" in report
+    assert "\t" not in report
+    assert not any(line.endswith(" ") for line in report.splitlines())

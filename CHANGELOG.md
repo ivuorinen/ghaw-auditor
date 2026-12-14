@@ -107,6 +107,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `report.md` opens with a markdownlint-configure-file comment naming the HTML
     it writes (`a`, `details`, `summary`, `b`), so markdownlint MD033 accepts
     those elements and still flags any other.
+- Text copied from workflows, action manifests and error messages is written
+    literally, on one line, in `report.md` and `report.diff.md`. A description
+    with blank lines, tabs, a leading `#`, HTML or a bare URL no longer adds
+    headings, lists or links (markdownlint MD009, MD010, MD012, MD022, MD025,
+    MD032, MD033, MD034), and a changed value holding a backtick no longer
+    breaks its code span (MD005, MD007, MD038).
 - A repository path reached through a symlink no longer makes every workflow
     fail to parse.
 
