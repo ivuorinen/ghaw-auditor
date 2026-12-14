@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -335,7 +335,7 @@ class Renderer:
 
         with open(report_file, "w", encoding="utf-8") as f:
             f.write("# GitHub Actions & Workflows Audit Report\n\n")
-            f.write(f"**Generated:** {datetime.now().isoformat()}\n\n")
+            f.write(f"**Generated:** {datetime.now(UTC).isoformat()}\n\n")
 
             self._write_summary(f, workflows, actions, violations)
             self._write_analysis(f, analysis)

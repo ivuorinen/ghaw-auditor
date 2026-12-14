@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+import os
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
+from ghaw_auditor import __version__
 from ghaw_auditor.models import (
     ActionDiff,
     ActionManifest,
+    ActionRef,
     Baseline,
     BaselineMeta,
     DiffEntry,
+    JobMeta,
     WorkflowDiff,
     WorkflowMeta,
 )
@@ -43,7 +47,7 @@ class Differ:
         with open(workflows_file, encoding="utf-8") as f:
             workflows_data = json.load(f)
 
-        meta = BaselineMeta(auditor_version="1.0.0", commit_sha=None, timestamp=datetime.now())
+        meta = BaselineMeta(auditor_version=__version__, commit_sha=None, timestamp=datetime.now(UTC))
         if meta_file.exists():
             with open(meta_file, encoding="utf-8") as f:
                 meta_data = json.load(f)
@@ -58,25 +62,37 @@ class Differ:
     def save_baseline(
         self, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest], commit_sha: str | None = None
     ) -> None:
-        """Save current state as baseline."""
+        """Save current state as baseline.
+
+        Each file is replaced atomically and meta.json is written last, so an
+        interrupted save never leaves a truncated file in place of the previous
+        baseline, and a meta.json timestamp marks a complete set.
+        """
         self.baseline_path.mkdir(parents=True, exist_ok=True)
 
-        # Save actions
-        actions_data = {k: v.model_dump(mode="json") for k, v in actions.items()}
-        with open(self.baseline_path / "actions.json", "w", encoding="utf-8") as f:
-            json.dump(actions_data, f, indent=2, default=str)
+        self._write_json_atomic(
+            self.baseline_path / "actions.json", {k: v.model_dump(mode="json") for k, v in actions.items()}
+        )
+        self._write_json_atomic(
+            self.baseline_path / "workflows.json", {k: v.model_dump(mode="json") for k, v in workflows.items()}
+        )
 
-        # Save workflows
-        workflows_data = {k: v.model_dump(mode="json") for k, v in workflows.items()}
-        with open(self.baseline_path / "workflows.json", "w", encoding="utf-8") as f:
-            json.dump(workflows_data, f, indent=2, default=str)
-
-        # Save metadata
-        meta = BaselineMeta(auditor_version="1.0.0", commit_sha=commit_sha, timestamp=datetime.now())
-        with open(self.baseline_path / "meta.json", "w", encoding="utf-8") as f:
-            json.dump(meta.model_dump(mode="json"), f, indent=2, default=str)
+        meta = BaselineMeta(auditor_version=__version__, commit_sha=commit_sha, timestamp=datetime.now(UTC))
+        self._write_json_atomic(self.baseline_path / "meta.json", meta.model_dump(mode="json"))
 
         logger.info(f"Baseline saved to {self.baseline_path}")
+
+    @staticmethod
+    def _write_json_atomic(path: Path, data: Any) -> None:
+        """Write JSON to a sibling temp file and rename it over path.
+
+        os.replace is atomic on one filesystem, so readers see the old file or
+        the new one, never a partial write.
+        """
+        tmp = path.with_name(path.name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, default=str)
+        os.replace(tmp, path)
 
     def diff_workflows(self, baseline: dict[str, WorkflowMeta], current: dict[str, WorkflowMeta]) -> list[WorkflowDiff]:
         """Compare workflows."""
@@ -154,7 +170,58 @@ class Differ:
                 )
             )
 
+        # Compare the actions the workflow runs. A new or re-pointed third-party
+        # action is the supply-chain change a baseline diff exists to surface.
+        old_refs = sorted({self._ref_id(a) for a in old.actions_used})
+        new_refs = sorted({self._ref_id(a) for a in new.actions_used})
+        if old_refs != new_refs:
+            changes.append(
+                DiffEntry(field="actions_used", old_value=old_refs, new_value=new_refs, change_type="modified")
+            )
+
+        # Compare each job's privilege and execution surface, including jobs
+        # that were added or removed, so a job granting itself scopes is visible.
+        for name in sorted(set(old.jobs) | set(new.jobs)):
+            old_view = self._job_view(old.jobs.get(name))
+            new_view = self._job_view(new.jobs.get(name))
+            for key, old_value in old_view.items():
+                if old_value != new_view[key]:
+                    changes.append(
+                        DiffEntry(
+                            field=f"jobs.{name}.{key}",
+                            old_value=old_value,
+                            new_value=new_view[key],
+                            change_type="modified",
+                        )
+                    )
+
         return changes
+
+    @staticmethod
+    def _ref_id(ref: ActionRef) -> str:
+        """Identify a reference as written in the workflow.
+
+        Uses the declared ref rather than ``canonical_key()``, which switches to
+        the resolved SHA online, so an online and an offline run of the same
+        workflow compare equal.
+        """
+        if ref.owner:
+            path = f"/{ref.path}" if ref.path and ref.path != "action.yml" else ""
+            return f"{ref.owner}/{ref.repo}{path}@{ref.ref}"
+        return ref.path or ""
+
+    @staticmethod
+    def _job_view(job: JobMeta | None) -> dict[str, Any]:
+        """The job fields a diff reports on; all None for a job that does not exist."""
+        if job is None:
+            return dict.fromkeys(("permissions", "runs_on", "uses", "container", "services"))
+        return {
+            "permissions": job.permissions.model_dump(mode="json", exclude_none=True) if job.permissions else None,
+            "runs_on": job.runs_on,
+            "uses": job.uses,
+            "container": job.container.image if job.container else None,
+            "services": {name: svc.image for name, svc in sorted(job.services.items())} or None,
+        }
 
     def diff_actions(self, baseline: dict[str, ActionManifest], current: dict[str, ActionManifest]) -> list[ActionDiff]:
         """Compare actions."""
@@ -301,7 +368,7 @@ class Differ:
         """Render diff as Markdown."""
         with open(output_path, "w", encoding="utf-8") as f:
             f.write("# Audit Diff Report\n\n")
-            f.write(f"**Generated:** {datetime.now().isoformat()}\n\n")
+            f.write(f"**Generated:** {datetime.now(UTC).isoformat()}\n\n")
 
             self._write_workflow_changes(f, workflow_diffs)
             self._write_action_changes(f, action_diffs)

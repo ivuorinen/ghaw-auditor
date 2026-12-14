@@ -8,9 +8,13 @@ from ghaw_auditor.differ import Differ
 from ghaw_auditor.models import (
     ActionInput,
     ActionManifest,
+    ActionRef,
+    ActionType,
+    Container,
     JobMeta,
     PermissionLevel,
     Permissions,
+    Service,
     WorkflowMeta,
 )
 
@@ -531,3 +535,131 @@ def test_diff_actions_detects_change_within_an_existing_input(tmp_path: Path) ->
     assert change.old_value != change.new_value
     assert change.old_value["token"]["required"] is False
     assert change.new_value["token"]["required"] is True
+
+
+def _ref(owner: str | None, repo: str | None, path: str, ref: str | None, kind: ActionType) -> ActionRef:
+    """Build an ActionRef for diff tests."""
+    return ActionRef(type=kind, owner=owner, repo=repo, path=path, ref=ref, source_file="w.yml")
+
+
+def test_diff_reports_changed_actions_and_job_permissions() -> None:
+    """Re-pointing to a different action and escalating job scopes are reported, not 'unchanged'."""
+    old = WorkflowMeta(
+        name="w",
+        path="w.yml",
+        jobs={"t": JobMeta(name="t", runs_on="ubuntu-latest", permissions=Permissions(contents=PermissionLevel.READ))},
+        actions_used=[_ref("actions", "checkout", "action.yml", "a" * 40, ActionType.GITHUB)],
+    )
+    new = WorkflowMeta(
+        name="w",
+        path="w.yml",
+        jobs={
+            "t": JobMeta(
+                name="t",
+                runs_on="ubuntu-latest",
+                permissions=Permissions(contents=PermissionLevel.WRITE, id_token=PermissionLevel.WRITE),
+            )
+        },
+        actions_used=[
+            _ref("evil", "action", "sub", "main", ActionType.GITHUB),
+            _ref(None, None, "./local", None, ActionType.LOCAL),
+        ],
+    )
+
+    (diff,) = Differ(Path("unused")).diff_workflows({"w.yml": old}, {"w.yml": new})
+
+    assert diff.status == "modified"
+    changes = {c.field: c for c in diff.changes}
+    assert changes["actions_used"].old_value == ["actions/checkout@" + "a" * 40]
+    assert changes["actions_used"].new_value == ["./local", "evil/action/sub@main"]
+    assert changes["jobs.t.permissions"].old_value == {"contents": "read"}
+    assert changes["jobs.t.permissions"].new_value == {"contents": "write", "id_token": "write"}
+
+
+def test_diff_shows_added_job_privileges_and_container_changes() -> None:
+    """A new privileged job and changed container/service images appear in the diff."""
+    old = WorkflowMeta(
+        name="w",
+        path="w.yml",
+        jobs={
+            "a": JobMeta(
+                name="a",
+                runs_on="ubuntu-latest",
+                container=Container(image="node:20"),
+                services={"db": Service(name="db", image="postgres:15")},
+            )
+        },
+    )
+    new = WorkflowMeta(
+        name="w",
+        path="w.yml",
+        jobs={
+            "a": JobMeta(
+                name="a",
+                runs_on="ubuntu-latest",
+                container=Container(image="node:22"),
+                services={"db": Service(name="db", image="postgres:16")},
+            ),
+            "b": JobMeta(name="b", runs_on="ubuntu-latest", permissions=Permissions(contents=PermissionLevel.WRITE)),
+        },
+    )
+
+    (diff,) = Differ(Path("unused")).diff_workflows({"w.yml": old}, {"w.yml": new})
+
+    fields = {c.field: (c.old_value, c.new_value) for c in diff.changes}
+    assert fields["jobs.a.container"] == ("node:20", "node:22")
+    assert fields["jobs.a.services"] == ({"db": "postgres:15"}, {"db": "postgres:16"})
+    assert fields["jobs.b.permissions"] == (None, {"contents": "write"})
+    assert fields["jobs.b.runs_on"] == (None, "ubuntu-latest")
+
+
+def test_diff_identical_workflow_with_actions_is_unchanged() -> None:
+    """The new comparisons do not flag a workflow that did not change."""
+    workflow = WorkflowMeta(
+        name="w",
+        path="w.yml",
+        jobs={"t": JobMeta(name="t", runs_on="ubuntu-latest")},
+        actions_used=[_ref("actions", "checkout", "action.yml", "v4", ActionType.GITHUB)],
+    )
+
+    (diff,) = Differ(Path("unused")).diff_workflows({"w.yml": workflow}, {"w.yml": workflow.model_copy()})
+
+    assert diff.status == "unchanged"
+
+
+def test_baseline_meta_records_package_version_and_utc_time(tmp_path: Path) -> None:
+    """meta.json carries the running version and an aware UTC timestamp."""
+    from datetime import UTC
+
+    from ghaw_auditor import __version__
+
+    differ = Differ(tmp_path / "baseline")
+    differ.save_baseline({}, {}, commit_sha="a" * 40)
+
+    meta = differ.load_baseline().meta
+    assert meta.auditor_version == __version__
+    assert meta.commit_sha == "a" * 40
+    assert meta.timestamp.tzinfo is not None
+    assert meta.timestamp.utcoffset() == UTC.utcoffset(None)
+
+
+def test_interrupted_baseline_save_keeps_previous_baseline(tmp_path: Path) -> None:
+    """A save that dies mid-way leaves the previous baseline loadable, not truncated."""
+    from unittest.mock import patch
+
+    differ = Differ(tmp_path / "baseline")
+    differ.save_baseline({"w.yml": WorkflowMeta(name="old", path="w.yml")}, {})
+
+    real_dump = __import__("json").dump
+    calls = {"n": 0}
+
+    def failing_dump(obj: object, fp: object, **kwargs: object) -> None:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("disk full")
+        real_dump(obj, fp, **kwargs)
+
+    with patch("ghaw_auditor.differ.json.dump", side_effect=failing_dump), pytest.raises(OSError):
+        differ.save_baseline({"w.yml": WorkflowMeta(name="new", path="w.yml")}, {})
+
+    assert differ.load_baseline().workflows["w.yml"].name == "old"

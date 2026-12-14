@@ -200,8 +200,11 @@ ghaw-auditor scan --output .audit --diff --baseline .audit/baseline
 **Diff reports show:**
 
 - Added/removed/modified workflows
-- Added/removed actions
-- Changes to permissions, triggers, concurrency, secrets, etc.
+- Added/removed/modified actions
+- Per workflow: changes to triggers, permissions, concurrency, secrets and the
+    actions it uses (`owner/repo@ref` as written)
+- Per job: changes to permissions, runner, reusable-workflow call, container
+    and service images, including jobs that were added or removed
 
 ## Output
 

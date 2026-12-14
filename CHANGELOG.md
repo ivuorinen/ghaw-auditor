@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `validate` does; it validated nothing and always exited 0.
 - **Manifest parsing is thread-safe.** Resolver threads shared one ruamel `YAML`
     instance; concurrent parses failed or returned another manifest's inputs.
+- **Baseline diffs report action and job changes:** each workflow's action
+    references, and per job the permissions, runner, reusable-workflow call,
+    container and service images. Swapping in an unpinned action or escalating a
+    job's scopes read as "unchanged".
 - **`validate` and `inventory` exit 1 for a missing `--repo`**, as documented.
 - **Permission scopes `attestations`, `discussions` and `models` are kept**
     instead of being dropped as unrecognised.
@@ -80,6 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
     (capped at 60 s) and reported as rate limits rather than token-permission
     errors.
+- **Baselines** are written atomically, record the package version and the
+    checked-out commit (read from `.git`, no git process), and use UTC timestamps.
 - **Strings from the scanned repository are escaped** before Rich renders them;
     a `[/x]` in a ref crashed `validate` and `inventory`.
 - **Log records go to stderr**, so `inventory > file` holds only the inventory.

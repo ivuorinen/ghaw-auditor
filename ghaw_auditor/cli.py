@@ -96,6 +96,35 @@ def _resolve_repo(repo: str) -> Path:
     return repo_path
 
 
+def _read_git_head(repo: Path) -> str | None:
+    """Return the checked-out commit SHA of repo, or None when it cannot be read.
+
+    Reads `.git/HEAD`, the ref file and `packed-refs` directly instead of
+    running git: git honours repository-local config, so running it inside a
+    repository under audit would let that repository execute commands. Handles
+    a normal checkout and a detached HEAD; a `.git` file (worktree, submodule)
+    returns None.
+    """
+    git_dir = repo / ".git"
+    head = git_dir / "HEAD"
+    if not head.is_file():
+        return None
+    value = head.read_text(encoding="utf-8").strip()
+    if not value.startswith("ref:"):
+        return value or None
+    ref = value.split(":", 1)[1].strip()
+    ref_file = git_dir / ref
+    if ref_file.is_file():
+        return ref_file.read_text(encoding="utf-8").strip() or None
+    packed = git_dir / "packed-refs"
+    if packed.is_file():
+        for line in packed.read_text(encoding="utf-8").splitlines():
+            sha, _, name = line.partition(" ")
+            if name == ref:
+                return sha
+    return None
+
+
 def _load_policy(policy_file: Path | None) -> Policy | None:
     """Load a policy file into a Policy model.
 
@@ -272,7 +301,7 @@ def scan(
             # Write baseline
             if write_baseline:
                 baseline_path = baseline or (output / "baseline")
-                _write_baseline(result, baseline_path)
+                _write_baseline(result, baseline_path, _read_git_head(repo_path))
 
         # Enforce policy before declaring success, so an enforced failure never
         # prints the success banner.

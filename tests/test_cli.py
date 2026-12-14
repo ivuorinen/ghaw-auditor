@@ -999,6 +999,45 @@ def test_scan_online_reports_resolved_count_and_unresolved_actions(tmp_path: Pat
     assert "## Unresolved Actions" in (out / "report.md").read_text()
 
 
+def test_read_git_head_reads_refs_without_running_git(tmp_path: Path) -> None:
+    """HEAD is read from files (ref file, packed-refs, detached); no git process runs."""
+    from ghaw_auditor.cli import _read_git_head
+
+    sha = "c" * 40
+    git = tmp_path / ".git"
+    assert _read_git_head(tmp_path) is None  # not a repository
+
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    assert _read_git_head(tmp_path) is None  # unborn branch, no refs at all
+
+    (git / "packed-refs").write_text(f"# pack-refs with: peeled\n{'d' * 40} refs/heads/other\n{sha} refs/heads/main\n")
+    assert _read_git_head(tmp_path) == sha  # packed ref
+
+    (git / "packed-refs").write_text(f"{'d' * 40} refs/heads/other\n")
+    assert _read_git_head(tmp_path) is None  # ref in neither place
+
+    (git / "refs" / "heads" / "main").write_text(sha + "\n")
+    assert _read_git_head(tmp_path) == sha  # loose ref
+
+    (git / "HEAD").write_text("e" * 40 + "\n")
+    assert _read_git_head(tmp_path) == "e" * 40  # detached HEAD
+
+
+def test_write_baseline_records_commit_sha(tmp_path: Path) -> None:
+    """--write-baseline stores the checked-out commit in meta.json."""
+    repo = _write_repo(tmp_path / "repo", {".github/workflows/ci.yml": _READ_ONLY + "jobs: {}\n"})
+    (repo / ".git").mkdir()
+    (repo / ".git" / "HEAD").write_text("f" * 40 + "\n")
+    out = tmp_path / "o"
+
+    result = runner.invoke(app, ["scan", "--repo", str(repo), "--offline", "--write-baseline", "--output", str(out)])
+
+    assert result.exit_code == 0, result.output
+    meta = json.loads((out / "baseline" / "meta.json").read_text())
+    assert meta["commit_sha"] == "f" * 40
+
+
 def test_scan_rejects_diff_without_baseline(tmp_path: Path) -> None:
     """An explicitly requested diff that cannot run is a usage error, not a silent skip."""
     result = runner.invoke(
