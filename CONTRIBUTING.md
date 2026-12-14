@@ -69,6 +69,7 @@ Follow [Conventional Commits](https://www.conventionalcommits.org/):
 - `docs:` documentation
 - `test:` tests
 - `refactor:` code refactoring
+- `style:` formatting and whitespace only, no change in behavior
 - `perf:` performance improvement
 - `build:` build system
 - `ci:` CI configuration
