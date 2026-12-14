@@ -200,8 +200,11 @@ def test_resolve_monorepo_action(mock_github_client: Mock, temp_cache: Cache, tm
 
     key, manifest = resolver._resolve_github_action(action)
 
-    # Should try to fetch subdir/action/action.yml
+    # Should fetch subdir/action/action.yml, then parse and key the result.
     mock_github_client.get_file_content.assert_called_with("owner", "repo", "subdir/action/action.yml", "abc123def456")
+    assert key == "owner/repo@abc123def456"
+    assert manifest is not None
+    assert manifest.name == "Test Action"
 
 
 def test_resolve_action_unknown_type(mock_github_client: Mock, temp_cache: Cache, tmp_path: Path) -> None:
