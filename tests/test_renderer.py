@@ -817,3 +817,15 @@ def test_workflow_listing_skips_non_matching_action_refs(tmp_path: Path) -> None
 
     text = (tmp_path / "report.md").read_text()
     assert "Used in Workflows" in text
+
+
+def test_reusable_workflow_job_shows_called_workflow_not_runner(tmp_path: Path) -> None:
+    """A job calling a reusable workflow is rendered with the workflow it calls."""
+    job = JobMeta(name="call", runs_on="", uses="org/repo/.github/workflows/x.yml@v1")
+    workflow = WorkflowMeta(name="W", path="w.yml", jobs={"call": job})
+
+    Renderer(tmp_path).render_markdown({"w.yml": workflow}, {}, [], {})
+
+    report = (tmp_path / "report.md").read_text()
+    assert "Reusable workflow: `org/repo/.github/workflows/x.yml@v1`" in report
+    assert "Runner: ``" not in report

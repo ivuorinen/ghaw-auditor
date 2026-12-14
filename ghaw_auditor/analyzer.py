@@ -73,10 +73,17 @@ class Analyzer:
         }
 
     def _analyze_runners(self, workflows: dict[str, WorkflowMeta]) -> dict[str, int]:
-        """Analyze runner usage."""
+        """Analyze runner usage.
+
+        Jobs that call a reusable workflow have no runner at the call site; they
+        are skipped rather than counted under an empty label. A label list or a
+        runner-group mapping is counted under its string form.
+        """
         runners: dict[str, int] = {}
         for workflow in workflows.values():
             for job in workflow.jobs.values():
+                if job.uses:
+                    continue
                 runner = job.runs_on if isinstance(job.runs_on, str) else str(job.runs_on)
                 runners[runner] = runners.get(runner, 0) + 1
         return runners

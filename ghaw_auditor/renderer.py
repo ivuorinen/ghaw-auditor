@@ -146,9 +146,16 @@ class Renderer:
         f.write("\n")
 
     def _write_job_details(self, f: TextIO, job_name: str, job: JobMeta) -> None:
-        """Write job details to markdown file."""
+        """Write job details to markdown file.
+
+        A job that calls a reusable workflow has no runner at the call site, so
+        it is shown with the workflow it calls instead of an empty runner.
+        """
         f.write(f"- **{job_name}**\n")
-        f.write(f"  - Runner: `{job.runs_on}`\n")
+        if job.uses:
+            f.write(f"  - Reusable workflow: `{job.uses}`\n")
+        else:
+            f.write(f"  - Runner: `{job.runs_on}`\n")
 
         if job.permissions:
             active_perms = {k: v for k, v in job.permissions.model_dump(mode="json").items() if v is not None}

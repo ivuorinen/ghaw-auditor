@@ -89,6 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The disk cache never deserializes stored data.** diskcache unpickled cached
     rows (CVE-2025-69872, no fixed release); the cache is now a sqlite3 table of
     strings in an owner-only directory.
+- Reusable-workflow call jobs are no longer counted as a runner with an empty
+    label, and are rendered with the workflow they call.
 - A repository path reached through a symlink no longer makes every workflow
     fail to parse.
 
