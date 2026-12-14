@@ -363,6 +363,9 @@ def test_render_diff_markdown(tmp_path: Path) -> None:
     assert "actions/new@v1" in content
     assert "actions/old@v1" in content
     assert "triggers" in content
+    # One blank line between blocks, one newline at the end (markdownlint MD012).
+    assert "\n\n\n" not in content
+    assert content.endswith("- `actions/old@v1`\n")
 
 
 def test_render_diff_markdown_empty(tmp_path: Path) -> None:

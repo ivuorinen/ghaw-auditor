@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 import os
@@ -365,12 +366,18 @@ class Differ:
     def render_diff_markdown(
         self, workflow_diffs: list[WorkflowDiff], action_diffs: list[ActionDiff], output_path: Path
     ) -> None:
-        """Render diff as Markdown."""
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write("# Audit Diff Report\n\n")
-            f.write(f"**Generated:** {datetime.now(UTC).isoformat()}\n\n")
+        """Render diff as Markdown.
 
-            self._write_workflow_changes(f, workflow_diffs)
-            self._write_action_changes(f, action_diffs)
+        Every block ends with one blank line (markdownlint MD012 allows no more).
+        The report is built in memory so the last block's blank line can be
+        dropped: the file ends with a single newline.
+        """
+        f = io.StringIO()
+        f.write("# Audit Diff Report\n\n")
+        f.write(f"**Generated:** {datetime.now(UTC).isoformat()}\n\n")
 
+        self._write_workflow_changes(f, workflow_diffs)
+        self._write_action_changes(f, action_diffs)
+
+        output_path.write_text(f.getvalue().rstrip("\n") + "\n", encoding="utf-8")
         logger.info(f"Diff report written to {output_path}")

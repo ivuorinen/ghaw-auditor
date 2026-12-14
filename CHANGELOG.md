@@ -97,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     strings in an owner-only directory.
 - Reusable-workflow call jobs are no longer counted as a runner with an empty
     label, and are rendered with the workflow they call.
+- `report.md` and `report.diff.md` separate blocks with one blank line and end
+    with a single newline; most sections were preceded by two blank lines
+    (markdownlint MD012).
 - A repository path reached through a symlink no longer makes every workflow
     fail to parse.
 

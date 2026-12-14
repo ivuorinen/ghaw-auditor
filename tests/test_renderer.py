@@ -829,3 +829,54 @@ def test_reusable_workflow_job_shows_called_workflow_not_runner(tmp_path: Path) 
     report = (tmp_path / "report.md").read_text()
     assert "Reusable workflow: `org/repo/.github/workflows/x.yml@v1`" in report
     assert "Runner: ``" not in report
+
+
+def test_markdown_report_separates_blocks_with_one_blank_line(tmp_path: Path) -> None:
+    """Blocks are separated by exactly one blank line and the file ends with one newline.
+
+    Headings started with a newline while the block before them already ended
+    with a blank line, so most sections were preceded by two (markdownlint
+    MD012), and the report ended with a blank line. The report here has every
+    section, an action with inputs and one without.
+    """
+    from ghaw_auditor.models import ActionInput, ActionRef, ActionType
+
+    checkout = ActionRef(type=ActionType.GITHUB, owner="actions", repo="checkout", ref="v4", source_file="ci.yml")
+    job = JobMeta(name="test", runs_on="ubuntu-latest", actions_used=[checkout])
+    workflows = {
+        "ci.yml": WorkflowMeta(
+            name="CI", path="ci.yml", triggers=["push"], jobs={"test": job}, actions_used=[checkout]
+        ),
+        "empty.yml": WorkflowMeta(name="Empty", path="empty.yml"),
+    }
+    actions = {
+        checkout.canonical_key(): ActionManifest(
+            name="Checkout",
+            description="Check out a repository",
+            inputs={"ref": ActionInput(name="ref", description="Ref to check out")},
+        ),
+        "actions/cache@v4": ActionManifest(name="Cache"),
+    }
+    violations: list[Violation] = [
+        {"workflow": "ci.yml", "rule": "require_pinned_actions", "severity": "error", "message": "Not pinned"}
+    ]
+    analysis = {
+        "total_jobs": 1,
+        "reusable_workflows": 0,
+        "triggers": {"push": 1},
+        "runners": {"ubuntu-latest": 1},
+        "actions": {"total_resolved": 2, "composite": 0, "docker": 0, "javascript": 2},
+        "permissions": {"workflows_with_permissions": 0, "jobs_with_permissions": 0},
+        "containers": {"jobs_with_containers": 0, "jobs_with_services": 0},
+        "secrets": {"total_unique_secrets": 1, "secrets": ["TOKEN"]},
+    }
+
+    Renderer(tmp_path).render_markdown(workflows, actions, violations, analysis, {"x/y@v1": "not found"})
+
+    report = (tmp_path / "report.md").read_text()
+    lines = report.split("\n")
+    headings = [i for i, line in enumerate(lines) if line.startswith("#")]
+    assert "\n\n\n" not in report
+    assert report.endswith("Not pinned\n")
+    assert all(lines[i - 1] == "" for i in headings[1:])
+    assert {"## Unresolved Actions", "## Policy Violations", "### Secrets", "### Containers"} <= set(lines)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from datetime import UTC, datetime
@@ -107,7 +108,7 @@ class Renderer:
 
         f.write("## Analysis\n\n")
         f.write(f"- **Total Jobs:** {analysis.get('total_jobs', 0)}\n")
-        f.write(f"- **Reusable Workflows:** {analysis.get('reusable_workflows', 0)}\n")
+        f.write(f"- **Reusable Workflows:** {analysis.get('reusable_workflows', 0)}\n\n")
 
         if "triggers" in analysis:
             self._write_counts(f, "Triggers", analysis["triggers"])
@@ -141,7 +142,7 @@ class Renderer:
             )
 
         if "secrets" in analysis:
-            f.write("\n### Secrets\n\n")
+            f.write("### Secrets\n\n")
             f.write(f"Total unique secrets: {analysis['secrets'].get('total_unique_secrets', 0)}\n\n")
             secrets = analysis["secrets"].get("secrets", [])
             if secrets:
@@ -152,7 +153,7 @@ class Renderer:
     @staticmethod
     def _write_counts(f: TextIO, title: str, counts: dict[str, int]) -> None:
         """Write a subsection listing each name with its count, sorted by name."""
-        f.write(f"\n### {title}\n\n")
+        f.write(f"### {title}\n\n")
         for name, count in sorted(counts.items()):
             f.write(f"- `{name}`: {count}\n")
         f.write("\n")
@@ -160,14 +161,14 @@ class Renderer:
     @staticmethod
     def _write_stats(f: TextIO, title: str, rows: list[tuple[str, Any]]) -> None:
         """Write a subsection of labelled statistics."""
-        f.write(f"\n### {title}\n\n")
+        f.write(f"### {title}\n\n")
         for label, value in rows:
             f.write(f"- **{label}:** {value}\n")
         f.write("\n")
 
     def _write_actions_analysis(self, f: TextIO, actions_analysis: dict[str, Any]) -> None:
         """Write the resolved-action statistics subsection."""
-        f.write("\n### Resolved Actions\n\n")
+        f.write("### Resolved Actions\n\n")
         f.write(f"- **Total resolved:** {actions_analysis.get('total_resolved', 0)}\n")
         f.write(f"- **Composite:** {actions_analysis.get('composite', 0)}\n")
         f.write(f"- **Docker:** {actions_analysis.get('docker', 0)}\n")
@@ -220,7 +221,7 @@ class Renderer:
 
     def _write_workflows(self, f: TextIO, workflows: dict[str, WorkflowMeta]) -> None:
         """Write workflows section to markdown file."""
-        f.write("\n## Workflows\n\n")
+        f.write("## Workflows\n\n")
         for path, workflow in sorted(workflows.items()):
             f.write(f"### {workflow.name}\n\n")
             f.write(f"**Path:** `{path}`\n\n")
@@ -277,14 +278,12 @@ class Renderer:
                 req = "required" if inp.required else "optional"
                 f.write(f"- `{inp.name}` ({req}): {inp.description or 'No description'}\n")
             f.write("\n</details>\n\n")
-        else:
-            f.write("\n")
 
     def _write_actions_inventory(
         self, f: TextIO, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest]
     ) -> None:
         """Write actions inventory section to markdown file."""
-        f.write("\n## Actions Inventory\n\n")
+        f.write("## Actions Inventory\n\n")
 
         # Build mapping of action keys to ActionRef for repo URLs
         action_ref_map: dict[str, ActionRef] = {}
@@ -304,7 +303,7 @@ class Renderer:
         if not violations:
             return
 
-        f.write("\n## Policy Violations\n\n")
+        f.write("## Policy Violations\n\n")
         for violation in violations:
             severity = violation["severity"].upper()
             f.write(f"### [{severity}] {violation['rule']}\n\n")
@@ -316,7 +315,7 @@ class Renderer:
         if not unresolved:
             return
 
-        f.write("\n## Unresolved Actions\n\n")
+        f.write("## Unresolved Actions\n\n")
         f.write(f"{len(unresolved)} action(s) could not be resolved and are missing from the inventory above.\n\n")
         for key, reason in sorted(unresolved.items()):
             f.write(f"- `{key}`: {reason}\n")
@@ -330,18 +329,25 @@ class Renderer:
         analysis: dict[str, Any],
         unresolved: dict[str, str] | None = None,
     ) -> None:
-        """Render Markdown report."""
+        """Render Markdown report.
+
+        Every section writer ends its block with one blank line and starts none
+        with one, so blocks are separated by exactly one blank line (markdownlint
+        MD012). The report is built in memory so the last block's blank line can
+        be dropped: the file ends with a single newline.
+        """
         report_file = self.output_dir / "report.md"
 
-        with open(report_file, "w", encoding="utf-8") as f:
-            f.write("# GitHub Actions & Workflows Audit Report\n\n")
-            f.write(f"**Generated:** {datetime.now(UTC).isoformat()}\n\n")
+        f = io.StringIO()
+        f.write("# GitHub Actions & Workflows Audit Report\n\n")
+        f.write(f"**Generated:** {datetime.now(UTC).isoformat()}\n\n")
 
-            self._write_summary(f, workflows, actions, violations)
-            self._write_analysis(f, analysis)
-            self._write_workflows(f, workflows)
-            self._write_actions_inventory(f, workflows, actions)
-            self._write_unresolved(f, unresolved or {})
-            self._write_violations(f, violations)
+        self._write_summary(f, workflows, actions, violations)
+        self._write_analysis(f, analysis)
+        self._write_workflows(f, workflows)
+        self._write_actions_inventory(f, workflows, actions)
+        self._write_unresolved(f, unresolved or {})
+        self._write_violations(f, violations)
 
+        report_file.write_text(f.getvalue().rstrip("\n") + "\n", encoding="utf-8")
         logger.info(f"Markdown report written to {report_file}")
