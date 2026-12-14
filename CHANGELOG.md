@@ -48,6 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `action.yml` files as belonging to the audited repository.
 - **A job without `runs-on` is no longer recorded as `ubuntu-latest`**, and an
     action manifest with a null `runs:` block no longer raises `AttributeError`.
+- **Manifest parsing is thread-safe.** Resolver threads shared one ruamel `YAML`
+    instance; concurrent parses failed or returned another manifest's inputs.
 - **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
     (capped at 60 s) and reported as rate limits rather than token-permission
     errors.

@@ -1,5 +1,6 @@
 """Tests for parser module."""
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,7 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 def test_parser_initialization() -> None:
     """Test parser can be initialized."""
     parser = Parser(Path.cwd())
-    assert parser.yaml is not None
+    assert parser.repo_path == Path.cwd().resolve()
 
 
 # ============================================================================
@@ -813,3 +814,26 @@ def test_permission_scope_with_no_value_is_skipped() -> None:
     assert perms is not None
     assert perms.contents is None
     assert perms.issues == PermissionLevel.WRITE
+
+
+def test_parser_is_safe_to_share_across_threads() -> None:
+    """The resolver calls one Parser from a thread pool; each parse returns its own document.
+
+    A shared ruamel YAML instance made about half of these fail or return
+    another manifest's inputs at 4 workers.
+    """
+    parser = Parser(Path.cwd())
+
+    def manifest(i: int) -> str:
+        inputs = "".join(f"  in{j}:\n    description: input {j} of action {i}\n" for j in range(20))
+        return f"name: action-{i}\ninputs:\n{inputs}runs:\n  using: node20\n  main: x.js\n"
+
+    def parse(i: int) -> tuple[str, int, bool]:
+        result = parser.parse_action_content(manifest(i), origin=str(i))
+        own = all((v.description or "").endswith(f"of action {i}") for v in result.inputs.values())
+        return result.name, len(result.inputs), own
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(parse, range(200)))
+
+    assert results == [(f"action-{i}", 20, True) for i in range(200)]

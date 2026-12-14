@@ -33,14 +33,22 @@ class Parser:
 
     def __init__(self, repo_path: Path | None = None) -> None:
         """Initialize parser."""
-        self.yaml = YAML(typ="safe")
         self.repo_path = repo_path or Path.cwd()
+
+    @staticmethod
+    def _load(content: str) -> Any:
+        """Parse YAML with a per-call loader.
+
+        ruamel's ``YAML`` instance keeps reader/scanner/parser state while
+        loading, and the resolver calls this parser from worker threads; a shared
+        instance made concurrent parses fail or return another document's data.
+        """
+        return YAML(typ="safe").load(content)
 
     def parse_workflow(self, path: Path) -> WorkflowMeta:
         """Parse a workflow file."""
         with open(path, encoding="utf-8") as f:
-            content = f.read()
-            data = self.yaml.load(content)
+            data = self._load(f.read())
 
         if not data:
             raise ValueError(f"Empty workflow file: {path}")
@@ -376,7 +384,7 @@ class Parser:
         Lets remotely-fetched manifests be parsed without a temp file.
         ``origin`` is used only for error messages.
         """
-        data = self.yaml.load(content)
+        data = self._load(content)
 
         if not data:
             raise ValueError(f"Empty action file: {origin}")
