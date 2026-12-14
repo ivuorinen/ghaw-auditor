@@ -152,6 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     published on PyPI, so the bare name resolved to whoever registers it.
 - `diskcache` is no longer a dependency; the cache directory now holds
     `cache.sqlite3` (files from earlier versions are ignored).
+- Build requires `hatchling>=1.26.1`; the version is read from
+    `ghaw_auditor/__init__.py`.
 
 ## [1.0.0] - 2025-10-02
 
