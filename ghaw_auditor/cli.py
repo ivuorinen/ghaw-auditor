@@ -133,9 +133,11 @@ def _render_reports(renderer: Renderer, result: ScanResult, format_type: FormatT
     """Render reports based on format type."""
     console.print("[cyan]Generating reports...[/cyan]")
     if format_type in (FormatType.JSON, FormatType.ALL):
-        renderer.render_json(result.workflows, result.actions, result.violations)
+        renderer.render_json(result.workflows, result.actions, result.violations, result.unresolved_actions)
     if format_type in (FormatType.MD, FormatType.ALL):
-        renderer.render_markdown(result.workflows, result.actions, result.violations, result.analysis)
+        renderer.render_markdown(
+            result.workflows, result.actions, result.violations, result.analysis, result.unresolved_actions
+        )
 
 
 def _handle_diff_mode(
@@ -176,10 +178,15 @@ def _report_parse_errors(parse_errors: dict[str, str]) -> None:
         console.print(f"  [yellow]•[/yellow] {escape(path)}: {escape(reason)}")
 
 
-def _print_scan_summary(result: ScanResult) -> None:
-    """Print counts, violations and unparsed files for a scan."""
+def _print_scan_summary(result: ScanResult, offline: bool) -> None:
+    """Print counts, resolution coverage, violations and unparsed files for a scan."""
     console.print(f"Found {result.workflow_count} workflows and {result.action_count} actions")
     console.print(f"Found {result.unique_action_count} unique action references")
+    if not offline:
+        resolvable = result.unique_action_count - len(result.unresolved_actions)
+        console.print(f"Resolved {resolvable} of {result.unique_action_count} unique actions")
+        for key, reason in sorted(result.unresolved_actions.items()):
+            console.print(f"  [yellow]unresolved[/yellow] {escape(key)}: {escape(reason)}")
 
     if result.violations:
         console.print(f"Found {len(result.violations)} policy violations")
@@ -252,7 +259,7 @@ def scan(
             console.print("[cyan]Scanning repository...[/cyan]")
             result = service.scan(offline=offline)
 
-            _print_scan_summary(result)
+            _print_scan_summary(result, offline)
 
             # Render reports
             renderer = Renderer(output)

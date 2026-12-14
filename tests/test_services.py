@@ -134,8 +134,9 @@ jobs:
     parser = Parser(tmp_path)
     analyzer = Analyzer()
 
-    # Mock resolver
+    # Mock resolver (last_failures is always a dict on the real Resolver)
     mock_resolver = Mock()
+    mock_resolver.last_failures = {}
     mock_resolver.resolve_actions.return_value = {
         "actions/checkout@abc123": ActionManifest(
             name="Checkout",
@@ -289,3 +290,70 @@ def test_scan_records_unparseable_local_action(tmp_path: Path) -> None:
     result = _service(tmp_path).scan(offline=True)
 
     assert list(result.parse_errors) == ["broken/action.yml"]
+
+
+class _StubClient:
+    """GitHub client stand-in: every ref resolves to one SHA except refs on `broken/*`."""
+
+    def get_ref_sha(self, owner: str, repo: str, ref: str) -> str:
+        """Resolve a ref, failing for the `broken` owner."""
+        if owner == "broken":
+            raise RuntimeError("HTTP 403 rate limited")
+        return "a" * 40
+
+    def get_file_content(self, owner: str, repo: str, path: str, ref: str) -> str:
+        """Serve a minimal JavaScript action manifest."""
+        return "name: Checkout\ndescription: d\nruns:\n  using: node20\n  main: x.js\n"
+
+    def close(self) -> None:
+        """Nothing to release."""
+
+
+def _online_service(root: Path) -> AuditService:
+    """AuditService with a Resolver over the stub client and a temp cache."""
+    from ghaw_auditor.cache import Cache
+    from ghaw_auditor.resolver import Resolver
+
+    cache = Cache(root / "cache")
+    resolver = Resolver(_StubClient(), cache, root, concurrency=2)  # type: ignore[arg-type]
+    return AuditService(Scanner(root), Parser(root), Analyzer(), resolver=resolver, closeables=[cache])
+
+
+def test_resolved_sha_reaches_every_occurrence(tmp_path: Path) -> None:
+    """Three workflows using the same `@v4` all carry the resolved SHA, not only the first."""
+    for name in ("one", "two", "three"):
+        _make(
+            tmp_path,
+            {
+                f".github/workflows/{name}.yml": (
+                    "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n"
+                )
+            },
+        )
+
+    with _online_service(tmp_path) as service:
+        result = service.scan()
+
+    keys = {path: [a.canonical_key() for a in wf.actions_used] for path, wf in result.workflows.items()}
+    assert set(map(tuple, keys.values())) == {("actions/checkout@" + "a" * 40,)}
+    assert list(result.actions) == ["actions/checkout@" + "a" * 40]
+
+
+def test_unresolved_actions_are_reported_with_reasons(tmp_path: Path) -> None:
+    """An action whose ref lookup fails is listed in unresolved_actions, not silently dropped."""
+    _make(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: actions/checkout@v4\n      - uses: broken/thing@v1\n"
+            )
+        },
+    )
+
+    with _online_service(tmp_path) as service:
+        result = service.scan()
+
+    assert list(result.unresolved_actions) == ["broken/thing@v1"]
+    assert "HTTP 403 rate limited" in result.unresolved_actions["broken/thing@v1"]
+    assert list(result.actions) == ["actions/checkout@" + "a" * 40]

@@ -956,6 +956,49 @@ def test_validate_and_inventory_reject_missing_repository() -> None:
         assert "Repository not found" in _flat(result.output)
 
 
+def test_scan_online_reports_resolved_count_and_unresolved_actions(tmp_path: Path) -> None:
+    """An online scan says how many actions resolved and lists the rest with reasons."""
+    repo = _write_repo(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": _READ_ONLY + "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - uses: actions/checkout@v4\n      - uses: broken/thing@v1\n"
+        },
+    )
+
+    class StubClient:
+        """Resolves everything except refs on the `broken` owner."""
+
+        def __init__(self, token: str | None = None) -> None:
+            """Accept and ignore the token, like GitHubClient."""
+
+        def get_ref_sha(self, owner: str, repo: str, ref: str) -> str:
+            """Fail for `broken/*`."""
+            if owner == "broken":
+                raise RuntimeError("HTTP 403 rate limited")
+            return "a" * 40
+
+        def get_file_content(self, owner: str, repo: str, path: str, ref: str) -> str:
+            """Serve a minimal manifest."""
+            return "name: Checkout\nruns:\n  using: node20\n  main: x.js\n"
+
+        def close(self) -> None:
+            """Nothing to release."""
+
+    out = tmp_path / "o"
+    with patch("ghaw_auditor.factory.GitHubClient", StubClient):
+        result = runner.invoke(
+            app, ["scan", "--repo", str(repo), "--output", str(out), "--cache-dir", str(tmp_path / "cache")]
+        )
+
+    assert result.exit_code == 0, result.output
+    flat = _flat(result.output)
+    assert "Resolved 1 of 2 unique actions" in flat
+    assert "unresolved broken/thing@v1: ref lookup failed: HTTP 403 rate limited" in flat
+    assert "broken/thing@v1" in (out / "unresolved.json").read_text()
+    assert "## Unresolved Actions" in (out / "report.md").read_text()
+
+
 def test_scan_rejects_diff_without_baseline(tmp_path: Path) -> None:
     """An explicitly requested diff that cannot run is a usage error, not a silent skip."""
     result = runner.invoke(

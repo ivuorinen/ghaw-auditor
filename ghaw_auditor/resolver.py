@@ -34,28 +34,38 @@ class Resolver:
         repo_path: Path,
         concurrency: int = 4,
     ) -> None:
-        """Initialize resolver."""
+        """Initialize resolver.
+
+        ``last_failures`` maps the pre-resolution key of every action the most
+        recent ``resolve_actions`` call could not resolve to the reason, so the
+        caller can report a partial inventory as partial instead of dropping the
+        failures into the log. Workers only assign distinct keys, which is
+        atomic under the GIL.
+        """
         self.github_client = github_client
         self.cache = cache
         self.parser = Parser(repo_path)
         self.repo_path = repo_path
         self.concurrency = concurrency
+        self.last_failures: dict[str, str] = {}
 
     def resolve_actions(self, actions: list[ActionRef]) -> dict[str, ActionManifest]:
         """Resolve multiple action references in parallel."""
         resolved: dict[str, ActionManifest] = {}
+        self.last_failures = {}
 
         with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
-            futures = {executor.submit(self._resolve_action, action): action for action in actions}
+            futures = {executor.submit(self._resolve_action, action): action.canonical_key() for action in actions}
 
             for future in as_completed(futures):
-                action = futures[future]
+                original_key = futures[future]
                 try:
                     key, manifest = future.result()
                     if key and manifest:
                         resolved[key] = manifest
                 except Exception as e:
-                    logger.error(f"Failed to resolve {action.canonical_key()}: {e}")
+                    logger.error(f"Failed to resolve {original_key}: {e}")
+                    self.last_failures[original_key] = str(e)
 
         return resolved
 
@@ -105,6 +115,7 @@ class Resolver:
                         continue
 
         logger.warning(f"Local action manifest not found: {action_path}")
+        self.last_failures[action.canonical_key()] = f"no parseable action.yml/action.yaml under {clean_path}"
         return "", None
 
     def _fetch_manifest_content(self, action: ActionRef, sha: str, manifest_path: str) -> str | None:
@@ -139,6 +150,10 @@ class Resolver:
         if not action.owner or not action.repo or not action.ref:
             return "", None
 
+        # The key callers know this action by; canonical_key() changes once
+        # resolved_sha is set below.
+        original_key = action.canonical_key()
+
         # Resolve ref to SHA
         cache_key = self.cache.make_key("ref", action.owner, action.repo, action.ref)
         sha = self.cache.get(cache_key)
@@ -149,6 +164,7 @@ class Resolver:
                 self.cache.set(cache_key, sha)
             except Exception as e:
                 logger.error(f"Failed to resolve ref {action.owner}/{action.repo}@{action.ref}: {e}")
+                self.last_failures[original_key] = f"ref lookup failed: {e}"
                 return "", None
 
         action.resolved_sha = sha
@@ -161,9 +177,10 @@ class Resolver:
         if not manifest_content:
             try:
                 manifest_content = self._fetch_manifest_content(action, sha, manifest_path)
-            except ManifestFetchError:
+            except ManifestFetchError as e:
                 # Already logged with the status code. Not a missing manifest,
                 # so do not claim one.
+                self.last_failures[original_key] = str(e)
                 return "", None
             if manifest_content:
                 self.cache.set(manifest_key, manifest_content)
@@ -173,6 +190,7 @@ class Resolver:
             if manifest_path:
                 location = f"{location}/{manifest_path}"
             logger.error(f"Action manifest not found: {location} (tried action.yml and action.yaml)")
+            self.last_failures[original_key] = f"manifest not found in {location} (tried action.yml and action.yaml)"
             return action.canonical_key(), None
 
         # Parse manifest straight from the fetched text — no temp file, so there
@@ -186,4 +204,5 @@ class Resolver:
             return action.canonical_key(), manifest
         except Exception as e:
             logger.error(f"Failed to parse manifest for {action.canonical_key()}: {e}")
+            self.last_failures[original_key] = f"manifest parse failed: {e}"
             return "", None

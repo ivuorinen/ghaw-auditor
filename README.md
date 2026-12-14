@@ -212,6 +212,8 @@ The tool generates structured reports in the output directory:
 - **`actions.json`** - Deduplicated action inventory with manifests
 - **`workflows.json`** - Complete workflow metadata
 - **`violations.json`** - Policy violations
+- **`unresolved.json`** - Actions an online scan could not resolve, with the
+    reason (empty offline)
 
 ### Markdown Report
 
@@ -221,6 +223,7 @@ The tool generates structured reports in the output directory:
 - Analysis (triggers, runners, secrets, permissions)
 - Per-workflow details (jobs, actions used, configuration)
 - Action inventory with inputs
+- Unresolved actions, when any
 - Policy violations
 
 Files the scan could not parse are listed on the console; they are not
@@ -233,6 +236,7 @@ checked, and `--enforce` fails when any exist.
 ├── actions.json
 ├── workflows.json
 ├── violations.json
+├── unresolved.json
 ├── report.md
 ├── baseline/
 │   ├── actions.json

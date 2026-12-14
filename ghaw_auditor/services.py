@@ -41,6 +41,10 @@ class ScanResult:
     not be parsed. A non-empty mapping means every other field describes only part
     of the repository, so callers must not report a clean policy result from it:
     an unparsed file is unverified, not compliant.
+
+    ``unresolved_actions`` maps the key of every action an online scan could not
+    resolve to the reason, so reports can say "resolved X of Y" instead of
+    presenting a short inventory as complete.
     """
 
     workflows: dict[str, WorkflowMeta]
@@ -52,6 +56,7 @@ class ScanResult:
     unique_action_count: int
     parse_errors: dict[str, str] = field(default_factory=dict)
     unique_actions: dict[str, ActionRef] = field(default_factory=dict)
+    unresolved_actions: dict[str, str] = field(default_factory=dict)
 
 
 class AuditService:
@@ -145,8 +150,11 @@ class AuditService:
         unique_actions = self.analyzer.deduplicate_actions(all_actions)
 
         actions: dict[str, ActionManifest] = {}
+        unresolved: dict[str, str] = {}
         if not offline and self.resolver:
             actions = self.resolver.resolve_actions(list(unique_actions.values()))
+            unresolved = dict(self.resolver.last_failures)
+            self._propagate_resolved_shas(workflows, unique_actions)
 
         analysis = self.analyzer.analyze_workflows(workflows, actions)
 
@@ -164,7 +172,25 @@ class AuditService:
             unique_action_count=len(unique_actions),
             parse_errors=parse_errors,
             unique_actions=unique_actions,
+            unresolved_actions=unresolved,
         )
+
+    @staticmethod
+    def _propagate_resolved_shas(workflows: dict[str, WorkflowMeta], unique_actions: dict[str, ActionRef]) -> None:
+        """Copy each representative's resolved SHA onto every other occurrence.
+
+        The resolver receives one de-duplicated ActionRef per key and sets
+        ``resolved_sha`` on it alone; the other occurrences of the same
+        `owner/repo@ref` kept the tag, so their ``canonical_key()`` no longer
+        matched the resolved inventory and reports listed only the first user.
+        ``unique_actions`` is keyed by the pre-resolution key, which is what
+        each unresolved occurrence still reports. Job lists share these objects.
+        """
+        for workflow in workflows.values():
+            for ref in workflow.actions_used:
+                representative = unique_actions.get(ref.canonical_key())
+                if representative is not None and representative is not ref:
+                    ref.resolved_sha = representative.resolved_sha
 
 
 class DiffService:

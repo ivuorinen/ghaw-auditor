@@ -53,9 +53,21 @@ class Renderer:
         return None
 
     def render_json(
-        self, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest], violations: list[Violation]
+        self,
+        workflows: dict[str, WorkflowMeta],
+        actions: dict[str, ActionManifest],
+        violations: list[Violation],
+        unresolved: dict[str, str] | None = None,
     ) -> None:
-        """Render JSON reports."""
+        """Render JSON reports.
+
+        ``unresolved.json`` maps every action the scan could not resolve to the
+        reason, so actions.json is never mistaken for the complete inventory.
+        """
+        unresolved_file = self.output_dir / "unresolved.json"
+        with open(unresolved_file, "w", encoding="utf-8") as f:
+            json.dump(dict(sorted((unresolved or {}).items())), f, indent=2)
+
         # Write workflows
         workflows_data = {k: v.model_dump(mode="json") for k, v in workflows.items()}
         workflows_file = self.output_dir / "workflows.json"
@@ -260,12 +272,24 @@ class Renderer:
             f.write(f"**Workflow:** `{violation['workflow']}`\n\n")
             f.write(f"{violation['message']}\n\n")
 
+    def _write_unresolved(self, f: TextIO, unresolved: dict[str, str]) -> None:
+        """List actions the scan could not resolve, with the reason for each."""
+        if not unresolved:
+            return
+
+        f.write("\n## Unresolved Actions\n\n")
+        f.write(f"{len(unresolved)} action(s) could not be resolved and are missing from the inventory above.\n\n")
+        for key, reason in sorted(unresolved.items()):
+            f.write(f"- `{key}`: {reason}\n")
+        f.write("\n")
+
     def render_markdown(
         self,
         workflows: dict[str, WorkflowMeta],
         actions: dict[str, ActionManifest],
         violations: list[Violation],
         analysis: dict[str, Any],
+        unresolved: dict[str, str] | None = None,
     ) -> None:
         """Render Markdown report."""
         report_file = self.output_dir / "report.md"
@@ -278,6 +302,7 @@ class Renderer:
             self._write_analysis(f, analysis)
             self._write_workflows(f, workflows)
             self._write_actions_inventory(f, workflows, actions)
+            self._write_unresolved(f, unresolved or {})
             self._write_violations(f, violations)
 
         logger.info(f"Markdown report written to {report_file}")

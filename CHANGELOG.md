@@ -73,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`require_pinned_actions` covers `docker://` actions**, which must carry an
     `@sha256:` digest.
 - **`--log-json` emits JSON**, one object per record; it printed plain text.
+- **Resolved SHAs reach every occurrence** of an action, so "Used in Workflows"
+    lists every workflow, not only the first.
+- **Unresolved actions are reported** on the console, in `unresolved.json` and
+    in the report, instead of disappearing from the inventory.
 - **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
     (capped at 60 s) and reported as rate limits rather than token-permission
     errors.
