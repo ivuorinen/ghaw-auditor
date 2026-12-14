@@ -66,12 +66,13 @@ Measured across all 14 modules (`__init__`, `analyzer`, `cache`, `cli`,
 | `github_client` / `cache` import nothing from the package | **holds** |
 | `scanner` imports nothing from the package | **holds** |
 | Pipeline components never construct infrastructure | **holds** — only `factory` builds `GitHubClient`/`Cache` |
+| Every CLI command routes through `AuditServiceFactory` | **holds** — `scan`, `inventory`, `validate` |
 
 Full measured graph — every one of the 14 modules:
 
 | Module | Layer | Imports (in-package) |
 | --- | --- | --- |
-| `cli` | 0 | analyzer, differ, factory, models, parser, policy, renderer, scanner, services |
+| `cli` | 0 | differ, factory, models, renderer, services |
 | `factory` | 1 | analyzer, cache, github_client, models, parser, policy, resolver, scanner, services |
 | `services` | 2 | analyzer, differ, models, parser, policy, resolver, scanner |
 | `resolver` | 3 | cache, github_client, models, parser |
@@ -86,25 +87,13 @@ Full measured graph — every one of the 14 modules:
 | `models` | 5 | — |
 | `__init__` | — | — (version string only) |
 
-## Known deviation
+## Known deviations
 
-`cli.inventory` and `cli.validate` bypass L1 and L2, constructing pipeline
-components directly instead of going through `AuditServiceFactory`:
-
-| Entry point | Constructs directly | Routes through factory |
-| --- | --- | --- |
-| `cli.scan` | `Renderer` | **yes** — `AuditServiceFactory.create` |
-| `cli.inventory` | `Scanner`, `Parser`, `Analyzer` | no |
-| `cli.validate` | `Scanner`, `Parser`, `PolicyValidator` | no |
-
-This duplicates the factory's wiring (`factory.py`) and is the structural reason
-those two commands diverge from `scan`: neither can receive `exclude_patterns`,
-and the parse-and-collect loop exists in three copies (`cli.inventory`,
-`cli.validate`, `AuditService.scan`).
-
-The deviation is deliberate to the extent that neither command needs a network
-client, but the correct expression of that is a factory parameter (`offline=True`
-already exists), not a parallel construction path.
+None. `cli.inventory` and `cli.validate` used to construct `Scanner`, `Parser`
+and `PolicyValidator` directly, which left the parse-and-collect loop in three
+diverging copies; both now build an offline `AuditService` through
+`AuditServiceFactory` (`offline=True` opens neither the cache nor the HTTP
+client).
 
 ## Rules this profile implies
 

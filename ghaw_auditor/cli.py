@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -16,13 +17,10 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from ghaw_auditor import __version__
-from ghaw_auditor.analyzer import Analyzer
 from ghaw_auditor.differ import Differ
 from ghaw_auditor.factory import AuditServiceFactory
 from ghaw_auditor.models import Policy, Violation
-from ghaw_auditor.parser import Parser
 from ghaw_auditor.renderer import Renderer
-from ghaw_auditor.scanner import Scanner
 from ghaw_auditor.services import DiffService, ScanResult
 
 app = typer.Typer(
@@ -37,6 +35,14 @@ log_console = Console(stderr=True)
 # Every value interpolated into console markup that comes from the scanned
 # repository (paths, refs, keys, messages) goes through rich.markup.escape: a
 # `[/x]` in a ref raised MarkupError and `[conceal]` hid output.
+
+
+class FormatType(StrEnum):
+    """Report formats `scan` can write."""
+
+    JSON = "json"
+    MD = "md"
+    ALL = "all"
 
 
 class _JsonFormatter(logging.Formatter):
@@ -77,6 +83,19 @@ def setup_logging(verbose: bool = False, quiet: bool = False, log_json: bool = F
     logging.basicConfig(level=level, format="%(message)s", handlers=[handler], force=True)
 
 
+def _resolve_repo(repo: str) -> Path:
+    """Resolve --repo and exit 1 when it does not exist (the documented exit code).
+
+    Without this, a mistyped path scanned nothing and `validate --enforce`
+    reported success.
+    """
+    repo_path = Path(repo).resolve()
+    if not repo_path.exists():
+        console.print(f"[red]Repository not found: {escape(str(repo_path))}[/red]")
+        raise typer.Exit(1)
+    return repo_path
+
+
 def _load_policy(policy_file: Path | None) -> Policy | None:
     """Load a policy file into a Policy model.
 
@@ -110,16 +129,12 @@ def _load_policy(policy_file: Path | None) -> Policy | None:
         raise typer.BadParameter(f"Invalid policy in {policy_file}: {e}") from e
 
 
-def _render_reports(
-    renderer: Renderer,
-    result: ScanResult,
-    format_type: str,
-) -> None:
+def _render_reports(renderer: Renderer, result: ScanResult, format_type: FormatType) -> None:
     """Render reports based on format type."""
     console.print("[cyan]Generating reports...[/cyan]")
-    if format_type in ("json", "all"):
+    if format_type in (FormatType.JSON, FormatType.ALL):
         renderer.render_json(result.workflows, result.actions, result.violations)
-    if format_type in ("md", "all"):
+    if format_type in (FormatType.MD, FormatType.ALL):
         renderer.render_markdown(result.workflows, result.actions, result.violations, result.analysis)
 
 
@@ -189,19 +204,19 @@ def _enforce_policy(violations: list[Violation], parse_errors: dict[str, str] | 
 
 @app.command()
 def scan(
-    repo: str = typer.Option(".", help="Repository path or URL"),
+    repo: str = typer.Option(".", help="Repository path"),
     token: str | None = typer.Option(None, help="GitHub token", envvar="GITHUB_TOKEN"),
     output: Path = typer.Option(".ghaw-auditor", help="Output directory"),
-    format_type: str = typer.Option("all", help="Output format: json, md, or all"),
+    format_type: FormatType = typer.Option(FormatType.ALL, help="Output format"),
     cache_dir: Path | None = typer.Option(None, help="Cache directory"),
     offline: bool = typer.Option(False, help="Offline mode (no API calls)"),
-    concurrency: int = typer.Option(4, help="Concurrency for API calls"),
+    concurrency: int = typer.Option(4, min=1, help="Concurrency for API calls"),
     enforce: bool = typer.Option(False, help="Enforce policy (exit non-zero on violations)"),
     policy_file: Path | None = typer.Option(None, help="Policy file path"),
     exclude: list[str] = typer.Option(  # noqa: B006
         [], "--exclude", help="Glob pattern to exclude from scanning (repeatable)"
     ),
-    diff: bool = typer.Option(False, help="Run in diff mode"),
+    diff: bool = typer.Option(False, help="Run in diff mode (requires --baseline)"),
     baseline: Path | None = typer.Option(None, help="Baseline path for diff"),
     write_baseline: bool = typer.Option(False, help="Write baseline after scan"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
@@ -212,12 +227,12 @@ def scan(
     setup_logging(verbose, quiet, log_json)
     logger = logging.getLogger(__name__)
 
+    if diff and baseline is None:
+        # An explicitly requested diff that cannot run must not end in success.
+        raise typer.BadParameter("--diff requires --baseline")
+
     try:
-        # Validate repository path
-        repo_path = Path(repo).resolve()
-        if not repo_path.exists():
-            console.print(f"[red]Repository not found: {repo_path}[/red]")
-            raise typer.Exit(1)
+        repo_path = _resolve_repo(repo)
 
         # Load policy if specified
         policy = _load_policy(policy_file)
@@ -274,33 +289,21 @@ def scan(
 @app.command()
 def inventory(
     repo: str = typer.Option(".", help="Repository path"),
+    exclude: list[str] = typer.Option(  # noqa: B006
+        [], "--exclude", help="Glob pattern to exclude from scanning (repeatable)"
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
     """Print deduplicated action inventory."""
     setup_logging(verbose)
-    logger = logging.getLogger(__name__)
 
-    repo_path = Path(repo).resolve()
-    scanner = Scanner(repo_path)
-    parser = Parser(repo_path)
-    analyzer = Analyzer()
+    repo_path = _resolve_repo(repo)
+    with AuditServiceFactory.create(repo_path=repo_path, offline=True, exclude_patterns=exclude) as service:
+        result = service.scan(offline=True)
 
-    workflow_files = scanner.find_workflows()
-    all_actions = []
-
-    for wf_file in workflow_files:
-        try:
-            workflow = parser.parse_workflow(wf_file)
-            all_actions.extend(workflow.actions_used)
-        except Exception as e:
-            logger.error(f"Failed to parse {wf_file}: {e}")
-            if verbose:
-                logger.exception(e)
-
-    unique_actions = analyzer.deduplicate_actions(all_actions)
-
-    console.print(f"\n[cyan]Unique Actions: {len(unique_actions)}[/cyan]\n")
-    for key, _action in sorted(unique_actions.items()):
+    _report_parse_errors(result.parse_errors)
+    console.print(f"\n[cyan]Unique Actions: {len(result.unique_actions)}[/cyan]\n")
+    for key in sorted(result.unique_actions):
         console.print(f"  • {escape(key)}")
 
 
@@ -309,17 +312,22 @@ def validate(
     repo: str = typer.Option(".", help="Repository path"),
     policy_file: Path | None = typer.Option(None, help="Policy file"),
     enforce: bool = typer.Option(False, help="Exit non-zero on violations"),
+    exclude: list[str] = typer.Option(  # noqa: B006
+        [], "--exclude", help="Glob pattern to exclude from scanning (repeatable)"
+    ),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
 ) -> None:
     """Validate workflows against policy."""
     setup_logging(verbose)
 
-    repo_path = Path(repo).resolve()
+    repo_path = _resolve_repo(repo)
     # An explicit --policy-file is honoured; with none given, fall back to the
     # documented defaults.
     policy = _load_policy(policy_file) or Policy()
 
-    with AuditServiceFactory.create(repo_path=repo_path, offline=True, policy=policy) as service:
+    with AuditServiceFactory.create(
+        repo_path=repo_path, offline=True, policy=policy, exclude_patterns=exclude
+    ) as service:
         result = service.scan(offline=True)
 
     violations = result.violations

@@ -116,16 +116,18 @@ ghaw-auditor scan --offline --format-type md
 - `--repo <path>` - Repository path (default: `.`)
 - `--token <str>` - GitHub token (env: `GITHUB_TOKEN`)
 - `--output <dir>` - Output directory (default: `.ghaw-auditor`)
-- `--format-type <json|md|all>` - Output format (default: `all`)
+- `--format-type <json|md|all>` - Output format (default: `all`); any other
+    value is a usage error
 - `--cache-dir <dir>` - Cache directory
 - `--offline` - Skip API resolution
-- `--concurrency <int>` - API concurrency (default: 4)
+- `--concurrency <int>` - API concurrency (default: 4, minimum 1)
 - `--exclude <glob>` - Exclude paths from scanning (repeatable)
 - `--policy-file <file>` - Policy file path (YAML; see Policy Configuration);
     without it the default policy applies
 - `--enforce` - Exit 1 when any `error`-severity violation is found, or when
     any workflow or local action could not be parsed
-- `--diff`, `--baseline <dir>` - Compare against a baseline (see Diff Mode)
+- `--diff`, `--baseline <dir>` - Compare against a baseline (see Diff Mode);
+    `--diff` requires `--baseline`
 - `--write-baseline` - Save the scan as a baseline
 - `--verbose`, `--quiet`, `--log-json` - Logging levels and format; log
     records go to stderr (`--log-json`: one JSON object per line)
@@ -143,6 +145,8 @@ ghaw-auditor inventory --repo /path/to/repo
 #   • actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00
 #   ...
 ```
+
+**Options:** `--repo <path>`, `--exclude <glob>` (repeatable), `--verbose`.
 
 ### `validate` - Policy Validation
 
@@ -162,6 +166,7 @@ ghaw-auditor validate --policy-file policy.yml --enforce
 - `--policy-file <file>` - Policy file path (YAML; see Policy Configuration)
 - `--enforce` - Exit 1 when any `error`-severity violation is found, or when
     any workflow or local action could not be parsed
+- `--exclude <glob>` - Exclude paths from scanning (repeatable)
 - `--verbose` - Verbose output
 
 **Exit codes:**
@@ -180,7 +185,7 @@ Track changes over time by comparing against baselines.
 # Create initial baseline
 ghaw-auditor scan --write-baseline --output .audit
 
-# Later, compare against baseline
+# Later, compare against baseline (--diff requires --baseline)
 ghaw-auditor scan --output .audit --diff --baseline .audit/baseline
 
 # Output: .audit/diff/report.diff.md

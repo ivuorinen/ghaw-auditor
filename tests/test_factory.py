@@ -21,6 +21,8 @@ def test_factory_create_basic(tmp_path: Path) -> None:
     # `scan --enforce` without --policy-file still enforces something.
     assert service.validator is not None
     assert service.validator.policy == Policy()
+    # Offline opens neither the disk cache nor the HTTP client.
+    assert service._closeables == []
 
     service.close()
 

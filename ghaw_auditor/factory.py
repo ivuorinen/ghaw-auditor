@@ -34,7 +34,7 @@ class AuditServiceFactory:
             repo_path: Path to repository (resolved here, so every component
                 compares paths against the same root)
             token: GitHub API token
-            offline: Disable API calls
+            offline: Disable API calls; no cache or HTTP client is opened
             cache_dir: Cache directory path
             concurrency: API concurrency level
             policy: Policy configuration; ``None`` applies the documented
@@ -49,18 +49,17 @@ class AuditServiceFactory:
         scanner = Scanner(repo_path, exclude_patterns=exclude_patterns or [])
         parser = Parser(repo_path)
         analyzer = Analyzer()
-        cache = Cache(cache_dir)
         validator = PolicyValidator(policy or Policy())
 
         # This is the composition root, so it owns every OS resource it opens and
-        # hands ownership to the service, which closes them on exit.
-        closeables: list[Closeable] = [cache]
-
-        # Optional resolver (only if not offline)
+        # hands ownership to the service, which closes them on exit. The cache
+        # and HTTP client serve only the resolver, so offline runs open neither.
+        closeables: list[Closeable] = []
         resolver = None
         if not offline:
+            cache = Cache(cache_dir)
             client = GitHubClient(token)
-            closeables.append(client)
+            closeables.extend([cache, client])
             resolver = Resolver(client, cache, repo_path, concurrency)
 
         return AuditService(scanner, parser, analyzer, resolver, validator, closeables=closeables)

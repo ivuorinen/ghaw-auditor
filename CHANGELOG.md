@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `validate` does; it validated nothing and always exited 0.
 - **Manifest parsing is thread-safe.** Resolver threads shared one ruamel `YAML`
     instance; concurrent parses failed or returned another manifest's inputs.
+- **`validate` and `inventory` exit 1 for a missing `--repo`**, as documented.
 - **Permission scopes `attestations`, `discussions` and `models` are kept**
     instead of being dropped as unrecognised.
 - **The secrets inventory finds every reference form:** `||` fallbacks,
@@ -78,6 +79,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Strings from the scanned repository are escaped** before Rich renders them;
     a `[/x]` in a ref crashed `validate` and `inventory`.
 - **Log records go to stderr**, so `inventory > file` holds only the inventory.
+- **`--format-type` rejects unknown values, `--diff` requires `--baseline`, and
+    `--concurrency` must be at least 1** (usage errors, exit 2) instead of a silent
+    no-op or a traceback.
 - **The disk cache never deserializes stored data.** diskcache unpickled cached
     rows (CVE-2025-69872, no fixed release); the cache is now a sqlite3 table of
     strings in an owner-only directory.
@@ -88,6 +92,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `--exclude <glob>` on `scan` (repeatable). `Scanner` already supported
     exclusions but nothing could reach them from the CLI.
+- `--exclude <glob>` on `validate` and `inventory`.
 - Resolved-action statistics in the analysis section (composite / docker /
     javascript counts, actions missing a description). `Analyzer.analyze_workflows`
     previously accepted the resolved manifests and discarded them.

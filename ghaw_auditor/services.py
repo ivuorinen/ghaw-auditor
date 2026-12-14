@@ -13,6 +13,7 @@ from ghaw_auditor.differ import Differ
 from ghaw_auditor.models import (
     ActionDiff,
     ActionManifest,
+    ActionRef,
     Violation,
     WorkflowDiff,
     WorkflowMeta,
@@ -50,6 +51,7 @@ class ScanResult:
     action_count: int
     unique_action_count: int
     parse_errors: dict[str, str] = field(default_factory=dict)
+    unique_actions: dict[str, ActionRef] = field(default_factory=dict)
 
 
 class AuditService:
@@ -161,6 +163,7 @@ class AuditService:
             action_count=len(action_files),
             unique_action_count=len(unique_actions),
             parse_errors=parse_errors,
+            unique_actions=unique_actions,
         )
 
 

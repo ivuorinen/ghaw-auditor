@@ -46,49 +46,38 @@ def test_scan_command_basic(tmp_path: Path) -> None:
     """Test basic scan command."""
     output_dir = tmp_path / "output"
 
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
+    result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--output", str(output_dir), "--offline"])
 
-        result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--output", str(output_dir), "--offline"])
-
-        assert result.exit_code == 0
-        assert "Scanning repository" in result.stdout
+    assert result.exit_code == 0
+    assert "Scanning repository" in result.stdout
 
 
 def test_scan_command_with_token(tmp_path: Path) -> None:
     """Test scan with GitHub token."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
 
-        result = runner.invoke(
-            app,
-            ["scan", "--repo", str(tmp_path), "--token", "test_token", "--offline"],
-        )
+    result = runner.invoke(
+        app,
+        ["scan", "--repo", str(tmp_path), "--token", "test_token", "--offline"],
+    )
 
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_inventory_command(tmp_path: Path) -> None:
     """Test inventory command."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
 
-        result = runner.invoke(app, ["inventory", "--repo", str(tmp_path)])
+    result = runner.invoke(app, ["inventory", "--repo", str(tmp_path)])
 
-        assert result.exit_code == 0
-        assert "Unique Actions" in result.stdout
+    assert result.exit_code == 0
+    assert "Unique Actions" in result.stdout
 
 
 def test_validate_command(tmp_path: Path) -> None:
     """Test validate command."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
 
-        result = runner.invoke(app, ["validate", "--repo", str(tmp_path)])
+    result = runner.invoke(app, ["validate", "--repo", str(tmp_path)])
 
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_version_command() -> None:
@@ -101,24 +90,18 @@ def test_version_command() -> None:
 
 def test_scan_command_verbose(tmp_path: Path) -> None:
     """Test scan with verbose flag."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
 
-        result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--verbose", "--offline"])
+    result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--verbose", "--offline"])
 
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_scan_command_quiet(tmp_path: Path) -> None:
     """Test scan with quiet flag."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
 
-        result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--quiet", "--offline"])
+    result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--quiet", "--offline"])
 
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_scan_command_nonexistent_repo() -> None:
@@ -131,13 +114,10 @@ def test_scan_command_nonexistent_repo() -> None:
 
 def test_scan_command_with_log_json(tmp_path: Path) -> None:
     """Test scan with JSON logging."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
 
-        result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--log-json", "--offline"])
+    result = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--log-json", "--offline"])
 
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_scan_command_with_policy_file(tmp_path: Path) -> None:
@@ -145,23 +125,19 @@ def test_scan_command_with_policy_file(tmp_path: Path) -> None:
     policy_file = tmp_path / "policy.yml"
     policy_file.write_text("require_pinned_actions: true")
 
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
+    result = runner.invoke(
+        app,
+        [
+            "scan",
+            "--repo",
+            str(tmp_path),
+            "--policy-file",
+            str(policy_file),
+            "--offline",
+        ],
+    )
 
-        result = runner.invoke(
-            app,
-            [
-                "scan",
-                "--repo",
-                str(tmp_path),
-                "--policy-file",
-                str(policy_file),
-                "--offline",
-            ],
-        )
-
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_scan_command_with_violations(tmp_path: Path) -> None:
@@ -306,30 +282,24 @@ def test_scan_command_with_write_baseline(tmp_path: Path) -> None:
 
 def test_scan_command_with_format_json(tmp_path: Path) -> None:
     """Test scan with JSON format only."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
 
-        result = runner.invoke(
-            app,
-            ["scan", "--repo", str(tmp_path), "--format-type", "json", "--offline"],
-        )
+    result = runner.invoke(
+        app,
+        ["scan", "--repo", str(tmp_path), "--format-type", "json", "--offline"],
+    )
 
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_scan_command_with_format_md(tmp_path: Path) -> None:
     """Test scan with Markdown format only."""
-    with patch("ghaw_auditor.cli.Scanner") as mock_scanner:
-        mock_scanner.return_value.find_workflows.return_value = []
-        mock_scanner.return_value.find_actions.return_value = []
 
-        result = runner.invoke(
-            app,
-            ["scan", "--repo", str(tmp_path), "--format-type", "md", "--offline"],
-        )
+    result = runner.invoke(
+        app,
+        ["scan", "--repo", str(tmp_path), "--format-type", "md", "--offline"],
+    )
 
-        assert result.exit_code == 0
+    assert result.exit_code == 0
 
 
 def test_inventory_command_with_error(tmp_path: Path) -> None:
@@ -976,6 +946,44 @@ def test_json_formatter_includes_traceback() -> None:
     assert "ValueError: boom" in entry["exc_info"]
 
 
+def test_validate_and_inventory_reject_missing_repository() -> None:
+    """A mistyped --repo exits 1 instead of reporting a clean result over nothing."""
+    validate_result = runner.invoke(app, ["validate", "--repo", "/nonexistent/typo/path", "--enforce"])
+    inventory_result = runner.invoke(app, ["inventory", "--repo", "/nonexistent/typo/path"])
+
+    for result in (validate_result, inventory_result):
+        assert result.exit_code == 1
+        assert "Repository not found" in _flat(result.output)
+
+
+def test_scan_rejects_diff_without_baseline(tmp_path: Path) -> None:
+    """An explicitly requested diff that cannot run is a usage error, not a silent skip."""
+    result = runner.invoke(
+        app, ["scan", "--repo", str(tmp_path), "--offline", "--diff", "--output", str(tmp_path / "o")]
+    )
+
+    assert result.exit_code == 2
+    assert "--diff requires --baseline" in _flat(result.output)
+
+
+def test_scan_rejects_unknown_format_and_zero_concurrency(tmp_path: Path) -> None:
+    """Typos in --format-type and a non-positive --concurrency fail as usage errors."""
+    bad_format = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--offline", "--format-type", "xml"])
+    zero_workers = runner.invoke(app, ["scan", "--repo", str(tmp_path), "--offline", "--concurrency", "0"])
+
+    assert bad_format.exit_code == 2
+    assert zero_workers.exit_code == 2
+    assert "concurrency" in _flat(zero_workers.output)
+
+
+def test_scan_repo_help_does_not_promise_urls() -> None:
+    """--repo takes a path; the help text must not say URL."""
+    result = runner.invoke(app, ["scan", "--help"])
+
+    assert "Repository path" in _flat(result.output)
+    assert "URL" not in result.output
+
+
 def test_untrusted_strings_are_printed_literally(tmp_path: Path) -> None:
     """Rich markup in a ref neither crashes the command nor restyles its output."""
     repo = _write_repo(
@@ -994,3 +1002,20 @@ def test_untrusted_strings_are_printed_literally(tmp_path: Path) -> None:
     assert "main[/x]" in _flat(validate_result.output)
     assert "main[conceal]hidden" in _flat(validate_result.output)
     assert "evil/action@main[/x]" in _flat(inventory_result.output)
+
+
+def test_inventory_stdout_holds_only_the_inventory(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    """Log records go to stderr, so `inventory > file` captures only the result."""
+    from ghaw_auditor.cli import inventory as inventory_command
+
+    repo = _write_repo(
+        tmp_path,
+        {".github/workflows/ci.yml": "on: push\njobs:\n  t:\n    runs-on: x\n    steps:\n      - uses: a/b@v1\n"},
+    )
+
+    inventory_command(repo=str(repo), exclude=[], verbose=False)
+    captured = capfd.readouterr()
+
+    assert "Found 1 workflow files" not in _flat(captured.out)
+    assert "Found 1 workflow files" in _flat(captured.err)
+    assert "a/b@v1" in captured.out
