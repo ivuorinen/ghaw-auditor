@@ -367,8 +367,8 @@ ghaw-auditor validate --policy-file policy.yml --enforce
 ## Development
 
 ```bash
-# Install dependencies
-uv sync
+# Install dependencies (the dev extra carries pytest, mypy and ruff)
+uv sync --extra dev
 
 # Run locally
 uv run ghaw-auditor scan --repo .

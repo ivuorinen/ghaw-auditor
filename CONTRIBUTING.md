@@ -3,9 +3,14 @@
 ## Setup
 
 ```bash
-uv sync
-uv pip install -e .
+uv sync --extra dev
+pre-commit install
 ```
+
+`uv sync --extra dev` installs the project (editable) plus pytest, mypy and
+ruff; plain `uv sync` removes them again. `pre-commit install` enables the
+formatting, Markdown/YAML lint, workflow lint, checkov, gitleaks and
+EditorConfig hooks that run on every commit.
 
 ## Development
 
@@ -26,6 +31,9 @@ uv run ruff format .
 
 # Type check
 uv run mypy .
+
+# Every pre-commit hook over the whole tree
+pre-commit run --all-files
 ```
 
 ## Code Style

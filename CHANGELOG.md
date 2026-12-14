@@ -154,6 +154,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `cache.sqlite3` (files from earlier versions are ignored).
 - Build requires `hatchling>=1.26.1`; the version is read from
     `ghaw_auditor/__init__.py`.
+- Development setup is `uv sync --extra dev`. CI checks formatting, fails on a
+    stale `uv.lock`, runs every pre-commit hook, and runs the self-audit with
+    `--enforce`; pre-commit gains an EditorConfig hook and runs ruff from the lock.
 
 ## [1.0.0] - 2025-10-02
 

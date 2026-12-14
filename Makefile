@@ -11,8 +11,7 @@ help:
 	@echo "  audit    - Run auditor on current repo"
 
 install:
-	uv sync
-	uv pip install -e .
+	uv sync --extra dev
 
 test:
 	uv run -m pytest -v --cov=ghaw_auditor --cov-report=term-missing
