@@ -100,6 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `report.md` and `report.diff.md` separate blocks with one blank line and end
     with a single newline; most sections were preceded by two blank lines
     (markdownlint MD012).
+- Every link in `report.md` reaches the entry it names (markdownlint MD051): a
+    job links to an action only when the action is in the inventory, "Used in
+    Workflows" links to an anchor on the workflow's heading instead of a guessed
+    slug, and two refs of one action no longer share an anchor.
 - A repository path reached through a symlink no longer makes every workflow
     fail to parse.
 

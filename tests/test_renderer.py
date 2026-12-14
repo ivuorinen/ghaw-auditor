@@ -1,6 +1,7 @@
 """Tests for renderer."""
 
 import json
+import re
 from pathlib import Path
 
 from ghaw_auditor.models import ActionManifest, JobMeta, Violation, WorkflowMeta
@@ -170,9 +171,10 @@ def test_render_markdown_with_actions_used(tmp_path: Path) -> None:
     assert report_file.exists()
 
     content = report_file.read_text()
-    # Should render the actions used with link
+    # The action is not in the inventory, so there is no anchor to link to.
     assert "Actions used:" in content
-    assert "[actions/checkout](#actions-checkout)" in content
+    assert "    - actions/checkout (GitHub)\n" in content
+    assert "](#action-" not in content
 
 
 def test_render_markdown_with_secrets(tmp_path: Path) -> None:
@@ -278,7 +280,7 @@ def test_render_markdown_with_action_anchors(tmp_path: Path) -> None:
     content = report_file.read_text()
 
     # Should have anchor tag
-    assert '<a id="actions-checkout"></a>' in content
+    assert '<a id="action-actions-checkout-abc123"></a>' in content
 
 
 def test_render_markdown_with_repo_urls(tmp_path: Path) -> None:
@@ -404,25 +406,60 @@ def test_render_markdown_with_job_action_links(tmp_path: Path) -> None:
 
     # Should have action link in jobs section
     assert "Actions used:" in content
-    assert "[actions/checkout](#actions-checkout) (GitHub)" in content
+    assert "[actions/checkout](#action-actions-checkout-v4) (GitHub)" in content
 
 
-def test_create_action_anchor() -> None:
-    """Test anchor creation from action keys."""
-    # GitHub action
-    assert Renderer._create_action_anchor("actions/checkout@abc123") == "actions-checkout"
+def test_anchors_keep_the_ref_and_number_repeats() -> None:
+    """Every key gets its own id: the ref is kept, and a lossy collision is numbered."""
+    keys = [
+        "actions/checkout@abc123",
+        "actions/checkout@v4",
+        "local:./sync-labels",
+        "docker:docker://alpine:3.8",
+        "a-b/c@v1",
+        "a/b-c@v1",
+    ]
 
-    # Local action
-    assert Renderer._create_action_anchor("local:./sync-labels") == "local-sync-labels"
+    assert Renderer._anchors("action", keys) == {
+        "actions/checkout@abc123": "action-actions-checkout-abc123",
+        "actions/checkout@v4": "action-actions-checkout-v4",
+        "local:./sync-labels": "action-local-sync-labels",
+        "docker:docker://alpine:3.8": "action-docker-docker-alpine-3-8",
+        "a-b/c@v1": "action-a-b-c-v1",
+        "a/b-c@v1": "action-a-b-c-v1-2",
+    }
 
-    # Docker action
-    assert Renderer._create_action_anchor("docker://alpine:3.8") == "docker-alpine-3-8"
 
-    # Long SHA
-    assert (
-        Renderer._create_action_anchor("actions/setup-node@1234567890abcdef1234567890abcdef12345678")
-        == "actions-setup-node"
-    )
+def test_report_links_resolve_to_the_entry_they_name(tmp_path: Path) -> None:
+    """Each link targets an id the report writes, and the right one (markdownlint MD051).
+
+    Two refs of one action shared one id, and "Used in Workflows" linked to a
+    slug guessed from the workflow name, which two workflows of one name share.
+    """
+    from ghaw_auditor.models import ActionRef, ActionType
+
+    v3 = ActionRef(type=ActionType.GITHUB, owner="actions", repo="checkout", ref="v3", source_file="a.yml")
+    v4 = ActionRef(type=ActionType.GITHUB, owner="actions", repo="checkout", ref="v4", source_file="b.yml")
+    job_a = JobMeta(name="build", runs_on="ubuntu-latest", actions_used=[v3])
+    job_b = JobMeta(name="build", runs_on="ubuntu-latest", actions_used=[v4])
+    workflows = {
+        "a.yml": WorkflowMeta(name="CI", path="a.yml", jobs={"build": job_a}, actions_used=[v3, v4]),
+        "b.yml": WorkflowMeta(name="CI", path="b.yml", jobs={"build": job_b}, actions_used=[v4]),
+    }
+    actions = {
+        v3.canonical_key(): ActionManifest(name="Checkout"),
+        v4.canonical_key(): ActionManifest(name="Checkout"),
+    }
+
+    Renderer(tmp_path).render_markdown(workflows, actions, [], {})
+
+    report = (tmp_path / "report.md").read_text()
+    ids = set(re.findall(r'<a id="([^"]+)"></a>', report))
+    fragments = set(re.findall(r"\]\(#([^)]+)\)", report))
+    assert ids == {"workflow-a-yml", "workflow-b-yml", "action-actions-checkout-v3", "action-actions-checkout-v4"}
+    assert fragments == ids
+    assert "- [CI](#workflow-a-yml) (`a.yml`)" in report
+    assert "- [CI](#workflow-b-yml) (`b.yml`)" in report
 
 
 def test_get_action_repo_url() -> None:
@@ -596,9 +633,9 @@ def test_render_markdown_with_local_action_without_path(tmp_path: Path) -> None:
     report_file = tmp_path / "report.md"
     content = report_file.read_text()
 
-    # Should show "local" as display name when path is None
+    # Should show "local" as display name when path is None; nothing to link to
     assert "Actions used:" in content
-    assert "[local](#local-none) (Local)" in content
+    assert "    - local (Local)\n" in content
 
 
 def test_render_markdown_with_local_action_in_inventory(tmp_path: Path) -> None:
@@ -750,9 +787,10 @@ def test_render_markdown_with_workflows_using_action(tmp_path: Path) -> None:
     assert "Deploy Workflow" in content
     assert ".github/workflows/ci.yml" in content
     assert ".github/workflows/deploy.yml" in content
-    # Should have links to workflow sections
-    assert "[CI Workflow](#ci-workflow)" in content
-    assert "[Deploy Workflow](#deploy-workflow)" in content
+    # Should link to the anchor on each workflow's heading
+    assert '<a id="workflow-github-workflows-ci-yml"></a>' in content
+    assert "[CI Workflow](#workflow-github-workflows-ci-yml)" in content
+    assert "[Deploy Workflow](#workflow-github-workflows-deploy-yml)" in content
 
 
 def test_markdown_report_flags_actions_missing_a_description(tmp_path: Path) -> None:

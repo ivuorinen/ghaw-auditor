@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import logging
+import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -23,24 +25,28 @@ class Renderer:
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     @staticmethod
-    def _create_action_anchor(key: str) -> str:
-        """Create markdown-compatible anchor ID from action key.
+    def _anchors(prefix: str, keys: Iterable[str]) -> dict[str, str]:
+        """Map each key to the id of the ``<a id>`` the report writes for it.
 
-        Examples:
-            "actions/checkout@abc123" -> "actions-checkout"
-            "local:./sync-labels" -> "local-sync-labels"
-            "docker://alpine:3.8" -> "docker-alpine-3-8"
+        A link may only point at an id the report writes, or its fragment
+        resolves to nothing (markdownlint MD051). The ref stays in the id: two
+        refs of one action are two inventory entries, and an id without it sent
+        both links to the first. Reducing a key to ``[a-z0-9-]`` is lossy
+        (``a-b/c@v1`` and ``a/b-c@v1`` meet), so a repeat takes ``-2``, ``-3``.
+        ``prefix`` keeps workflow and action ids apart. A heading whose own
+        GitHub slug equals one of these ids is not detected.
         """
-        # For GitHub actions, remove the @ref/SHA part
-        if "@" in key and not key.startswith("docker://"):
-            key = key.split("@")[0]
-
-        # Replace special characters with dashes
-        anchor = key.replace("/", "-").replace(":", "-").replace(".", "-")
-        # Clean up multiple consecutive dashes
-        while "--" in anchor:
-            anchor = anchor.replace("--", "-")
-        return anchor.lower().strip("-")
+        anchors: dict[str, str] = {}
+        taken: set[str] = set()
+        for key in sorted(keys):
+            base = f"{prefix}-" + re.sub(r"[^a-z0-9]+", "-", key.lower()).strip("-")
+            anchor, n = base, 1
+            while anchor in taken:
+                n += 1
+                anchor = f"{base}-{n}"
+            taken.add(anchor)
+            anchors[key] = anchor
+        return anchors
 
     @staticmethod
     def _get_action_repo_url(action_ref: ActionRef) -> str | None:
@@ -178,11 +184,13 @@ class Renderer:
             f.write(f"- **Missing description:** {len(missing)}\n")
         f.write("\n")
 
-    def _write_job_details(self, f: TextIO, job_name: str, job: JobMeta) -> None:
+    def _write_job_details(self, f: TextIO, job_name: str, job: JobMeta, action_anchors: dict[str, str]) -> None:
         """Write job details to markdown file.
 
         A job that calls a reusable workflow has no runner at the call site, so
-        it is shown with the workflow it calls instead of an empty runner.
+        it is shown with the workflow it calls instead of an empty runner. An
+        action links to its inventory entry only when it has one: an unresolved
+        action or a reusable workflow call has no anchor to point at.
         """
         f.write(f"- **{job_name}**\n")
         if job.uses:
@@ -202,7 +210,7 @@ class Renderer:
             f.write("  - Actions used:\n")
             for action_ref in job.actions_used:
                 action_key = action_ref.canonical_key()
-                anchor = self._create_action_anchor(action_key)
+                anchor = action_anchors.get(action_key)
 
                 if action_ref.type == ActionType.GITHUB:
                     type_label = "GitHub"
@@ -217,13 +225,20 @@ class Renderer:
                     type_label = "Reusable Workflow"
                     display_name = action_ref.path or action_key
 
-                f.write(f"    - [{display_name}](#{anchor}) ({type_label})\n")
+                name = f"[{display_name}](#{anchor})" if anchor else display_name
+                f.write(f"    - {name} ({type_label})\n")
 
-    def _write_workflows(self, f: TextIO, workflows: dict[str, WorkflowMeta]) -> None:
+    def _write_workflows(
+        self,
+        f: TextIO,
+        workflows: dict[str, WorkflowMeta],
+        workflow_anchors: dict[str, str],
+        action_anchors: dict[str, str],
+    ) -> None:
         """Write workflows section to markdown file."""
         f.write("## Workflows\n\n")
         for path, workflow in sorted(workflows.items()):
-            f.write(f"### {workflow.name}\n\n")
+            f.write(f'### <a id="{workflow_anchors[path]}"></a>{workflow.name}\n\n')
             f.write(f"**Path:** `{path}`\n\n")
             f.write(f"**Triggers:** {', '.join(f'`{t}`' for t in workflow.triggers)}\n\n")
             f.write(f"**Jobs:** {len(workflow.jobs)}\n\n")
@@ -231,14 +246,13 @@ class Renderer:
             if workflow.jobs:
                 f.write("#### Jobs\n\n")
                 for job_name, job in workflow.jobs.items():
-                    self._write_job_details(f, job_name, job)
+                    self._write_job_details(f, job_name, job, action_anchors)
                 f.write("\n")
 
     def _write_action_header(
-        self, f: TextIO, key: str, action: ActionManifest, action_ref_map: dict[str, ActionRef]
+        self, f: TextIO, key: str, action: ActionManifest, action_ref_map: dict[str, ActionRef], anchor: str
     ) -> None:
         """Write action header with key and repository info."""
-        anchor = self._create_action_anchor(key)
         f.write(f'### <a id="{anchor}"></a>{action.name}\n\n')
         f.write(f"**Key:** `{key}`\n\n")
 
@@ -252,8 +266,15 @@ class Renderer:
         if action.description:
             f.write(f"{action.description}\n\n")
 
-    def _write_workflows_using_action(self, f: TextIO, key: str, workflows: dict[str, WorkflowMeta]) -> None:
-        """Write section showing workflows that use this action."""
+    def _write_workflows_using_action(
+        self, f: TextIO, key: str, workflows: dict[str, WorkflowMeta], workflow_anchors: dict[str, str]
+    ) -> None:
+        """Write section showing workflows that use this action.
+
+        Each link targets the anchor on the workflow's heading. A slug guessed
+        from the workflow name missed GitHub's (which drops punctuation and
+        numbers repeats) and could not tell two workflows of one name apart.
+        """
         workflows_using_action = []
         for workflow_path, workflow in workflows.items():
             for action_ref in workflow.actions_used:
@@ -265,8 +286,7 @@ class Renderer:
             f.write("<details>\n")
             f.write("<summary><b>Used in Workflows</b></summary>\n\n")
             for workflow_path, workflow_name in sorted(workflows_using_action):
-                workflow_anchor = workflow_name.lower().replace(" ", "-").replace(".", "-")
-                f.write(f"- [{workflow_name}](#{workflow_anchor}) (`{workflow_path}`)\n")
+                f.write(f"- [{workflow_name}](#{workflow_anchors[workflow_path]}) (`{workflow_path}`)\n")
             f.write("\n</details>\n\n")
 
     def _write_action_inputs(self, f: TextIO, action: ActionManifest) -> None:
@@ -280,7 +300,12 @@ class Renderer:
             f.write("\n</details>\n\n")
 
     def _write_actions_inventory(
-        self, f: TextIO, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest]
+        self,
+        f: TextIO,
+        workflows: dict[str, WorkflowMeta],
+        actions: dict[str, ActionManifest],
+        workflow_anchors: dict[str, str],
+        action_anchors: dict[str, str],
     ) -> None:
         """Write actions inventory section to markdown file."""
         f.write("## Actions Inventory\n\n")
@@ -294,8 +319,8 @@ class Renderer:
                     action_ref_map[key] = action_ref
 
         for key, action in sorted(actions.items()):
-            self._write_action_header(f, key, action, action_ref_map)
-            self._write_workflows_using_action(f, key, workflows)
+            self._write_action_header(f, key, action, action_ref_map, action_anchors[key])
+            self._write_workflows_using_action(f, key, workflows, workflow_anchors)
             self._write_action_inputs(f, action)
 
     def _write_violations(self, f: TextIO, violations: list[Violation]) -> None:
@@ -337,6 +362,8 @@ class Renderer:
         be dropped: the file ends with a single newline.
         """
         report_file = self.output_dir / "report.md"
+        workflow_anchors = self._anchors("workflow", workflows)
+        action_anchors = self._anchors("action", actions)
 
         f = io.StringIO()
         f.write("# GitHub Actions & Workflows Audit Report\n\n")
@@ -344,8 +371,8 @@ class Renderer:
 
         self._write_summary(f, workflows, actions, violations)
         self._write_analysis(f, analysis)
-        self._write_workflows(f, workflows)
-        self._write_actions_inventory(f, workflows, actions)
+        self._write_workflows(f, workflows, workflow_anchors, action_anchors)
+        self._write_actions_inventory(f, workflows, actions, workflow_anchors, action_anchors)
         self._write_unresolved(f, unresolved or {})
         self._write_violations(f, violations)
 
