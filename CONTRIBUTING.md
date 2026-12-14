@@ -61,13 +61,24 @@ pre-commit run --all-files
 
 ## Commit Messages
 
-Follow conventional commits:
+Follow [Conventional Commits](https://www.conventionalcommits.org/):
+`<type>(<optional scope>): <description>`.
 
 - `feat:` new feature
 - `fix:` bug fix
 - `docs:` documentation
 - `test:` tests
 - `refactor:` code refactoring
+- `perf:` performance improvement
+- `build:` build system
+- `ci:` CI configuration
+- `chore:` maintenance (tooling, dependency updates)
+
+Mark a change to this project's own code that breaks users (CLI flags or exit
+codes, policy keys, report format, public Python API) with `!` after the type,
+or a `BREAKING CHANGE:` footer, so the release is versioned as a major bump.
+Dependency updates are never marked breaking, whatever the dependency's own
+version change.
 
 ## Questions?
 
