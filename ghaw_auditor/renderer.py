@@ -15,6 +15,13 @@ from ghaw_auditor.models import ActionManifest, ActionRef, ActionType, JobMeta, 
 
 logger = logging.getLogger(__name__)
 
+# The HTML report.md writes on purpose: <a id> anchors for its links to target,
+# and the collapsible <details>/<summary>/<b> blocks. Markdown has no syntax for
+# either. markdownlint MD033 still flags any other element in the report.
+MARKDOWNLINT_HTML = (
+    '<!-- markdownlint-configure-file {"MD033": {"allowed_elements": ["a", "details", "summary", "b"]}} -->'
+)
+
 
 class Renderer:
     """Renders audit reports in various formats."""
@@ -359,13 +366,15 @@ class Renderer:
         Every section writer ends its block with one blank line and starts none
         with one, so blocks are separated by exactly one blank line (markdownlint
         MD012). The report is built in memory so the last block's blank line can
-        be dropped: the file ends with a single newline.
+        be dropped: the file ends with a single newline. It opens with
+        ``MARKDOWNLINT_HTML``, which names the HTML elements the report writes.
         """
         report_file = self.output_dir / "report.md"
         workflow_anchors = self._anchors("workflow", workflows)
         action_anchors = self._anchors("action", actions)
 
         f = io.StringIO()
+        f.write(f"{MARKDOWNLINT_HTML}\n")
         f.write("# GitHub Actions & Workflows Audit Report\n\n")
         f.write(f"**Generated:** {datetime.now(UTC).isoformat()}\n\n")
 

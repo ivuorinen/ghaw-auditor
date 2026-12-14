@@ -104,6 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     job links to an action only when the action is in the inventory, "Used in
     Workflows" links to an anchor on the workflow's heading instead of a guessed
     slug, and two refs of one action no longer share an anchor.
+- `report.md` opens with a markdownlint-configure-file comment naming the HTML
+    it writes (`a`, `details`, `summary`, `b`), so markdownlint MD033 accepts
+    those elements and still flags any other.
 - A repository path reached through a symlink no longer makes every workflow
     fail to parse.
 

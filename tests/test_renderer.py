@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from ghaw_auditor.models import ActionManifest, JobMeta, Violation, WorkflowMeta
-from ghaw_auditor.renderer import Renderer
+from ghaw_auditor.renderer import MARKDOWNLINT_HTML, Renderer
 
 
 def test_renderer_initialization(tmp_path: Path) -> None:
@@ -918,3 +918,23 @@ def test_markdown_report_separates_blocks_with_one_blank_line(tmp_path: Path) ->
     assert report.endswith("Not pinned\n")
     assert all(lines[i - 1] == "" for i in headings[1:])
     assert {"## Unresolved Actions", "## Policy Violations", "### Secrets", "### Containers"} <= set(lines)
+
+
+def test_markdown_report_declares_exactly_the_html_it_writes(tmp_path: Path) -> None:
+    """The first line allows the HTML elements the report writes, and no others (markdownlint MD033).
+
+    Anchors and collapsible blocks have no Markdown form. An element the
+    renderer starts writing without being added to the list fails here.
+    """
+    from ghaw_auditor.models import ActionInput, ActionRef, ActionType
+
+    checkout = ActionRef(type=ActionType.GITHUB, owner="actions", repo="checkout", ref="v4", source_file="ci.yml")
+    workflow = WorkflowMeta(name="CI", path="ci.yml", actions_used=[checkout])
+    action = ActionManifest(name="Checkout", inputs={"ref": ActionInput(name="ref")})
+
+    Renderer(tmp_path).render_markdown({"ci.yml": workflow}, {checkout.canonical_key(): action}, [], {})
+
+    report = (tmp_path / "report.md").read_text()
+    config = json.loads(MARKDOWNLINT_HTML.removeprefix("<!-- markdownlint-configure-file").removesuffix("-->"))
+    assert report.splitlines()[0] == MARKDOWNLINT_HTML
+    assert set(re.findall(r"</?([a-z]+)", report)) == set(config["MD033"]["allowed_elements"])
