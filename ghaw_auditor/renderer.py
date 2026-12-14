@@ -243,12 +243,17 @@ class Renderer:
         workflow_anchors: dict[str, str],
         action_anchors: dict[str, str],
     ) -> None:
-        """Write workflows section to markdown file."""
+        """Write workflows section to markdown file.
+
+        A workflow without triggers shows ``none``: the empty list left a
+        trailing space after the label (markdownlint MD009).
+        """
         f.write("## Workflows\n\n")
         for path, workflow in sorted(workflows.items()):
+            triggers = ", ".join(code(t) for t in workflow.triggers) or "none"
             f.write(f'### <a id="{workflow_anchors[path]}"></a>{text(workflow.name)}\n\n')
             f.write(f"**Path:** {code(path)}\n\n")
-            f.write(f"**Triggers:** {', '.join(code(t) for t in workflow.triggers)}\n\n")
+            f.write(f"**Triggers:** {triggers}\n\n")
             f.write(f"**Jobs:** {len(workflow.jobs)}\n\n")
 
             if workflow.jobs:
@@ -260,7 +265,11 @@ class Renderer:
     def _write_action_header(
         self, f: TextIO, key: str, action: ActionManifest, action_ref_map: dict[str, ActionRef], anchor: str
     ) -> None:
-        """Write action header with key and repository info."""
+        """Write action header with key and repository info.
+
+        A description that is only whitespace is skipped: it escaped to an empty
+        paragraph, which left two blank lines in a row (markdownlint MD012).
+        """
         f.write(f'### <a id="{anchor}"></a>{text(action.name)}\n\n')
         f.write(f"**Key:** {code(key)}\n\n")
 
@@ -272,8 +281,9 @@ class Renderer:
             elif ref.type == ActionType.LOCAL:
                 f.write("**Type:** Local Action\n\n")
 
-        if action.description:
-            f.write(f"{text(action.description)}\n\n")
+        description = text(action.description or "")
+        if description:
+            f.write(f"{description}\n\n")
 
     def _write_workflows_using_action(
         self, f: TextIO, key: str, workflows: dict[str, WorkflowMeta], workflow_anchors: dict[str, str]
@@ -283,6 +293,8 @@ class Renderer:
         Each link targets the anchor on the workflow's heading. A slug guessed
         from the workflow name missed GitHub's (which drops punctuation and
         numbers repeats) and could not tell two workflows of one name apart.
+        A blank workflow name left the link with no text to click, so the path
+        stands in for it, as GitHub shows such a workflow.
         """
         workflows_using_action = []
         for workflow_path, workflow in workflows.items():
@@ -295,17 +307,22 @@ class Renderer:
             f.write("<details>\n")
             f.write("<summary><b>Used in Workflows</b></summary>\n\n")
             for workflow_path, workflow_name in sorted(workflows_using_action):
-                f.write(f"- [{text(workflow_name)}](#{workflow_anchors[workflow_path]}) ({code(workflow_path)})\n")
+                label = text(workflow_name) or code(workflow_path)
+                f.write(f"- [{label}](#{workflow_anchors[workflow_path]}) ({code(workflow_path)})\n")
             f.write("\n</details>\n\n")
 
     def _write_action_inputs(self, f: TextIO, action: ActionManifest) -> None:
-        """Write action inputs section."""
+        """Write action inputs section.
+
+        An input whose description is missing or only whitespace shows "No
+        description"; the escaped blank left a trailing space (markdownlint MD009).
+        """
         if action.inputs:
             f.write("<details>\n")
             f.write("<summary><b>Inputs</b></summary>\n\n")
             for inp in action.inputs.values():
                 req = "required" if inp.required else "optional"
-                description = text(inp.description) if inp.description else "No description"
+                description = text(inp.description or "") or "No description"
                 f.write(f"- {code(inp.name)} ({req}): {description}\n")
             f.write("\n</details>\n\n")
 

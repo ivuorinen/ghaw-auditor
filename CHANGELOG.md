@@ -113,6 +113,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     headings, lists or links (markdownlint MD009, MD010, MD012, MD022, MD025,
     MD032, MD033, MD034), and a changed value holding a backtick no longer
     breaks its code span (MD005, MD007, MD038).
+- Blank values no longer leave a trailing space or an extra blank line in
+    `report.md` (markdownlint MD009, MD012): a workflow without triggers shows
+    `none`, a blank input description "No description", a blank action
+    description is skipped, and a blank workflow name is linked by its path.
 - A repository path reached through a symlink no longer makes every workflow
     fail to parse.
 

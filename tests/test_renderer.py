@@ -968,3 +968,29 @@ def test_copied_text_cannot_change_the_report_structure(tmp_path: Path) -> None:
     assert "- `a/b@v1`: 404 at https\\:\\/\\/api\\.github\\.com\\/x" in report
     assert "\t" not in report
     assert not any(line.endswith(" ") for line in report.splitlines())
+
+
+def test_blank_values_leave_no_trailing_space_or_extra_blank_line(tmp_path: Path) -> None:
+    """Empty triggers, blank descriptions and a blank workflow name still render as text.
+
+    No triggers and a whitespace-only input description left a trailing space
+    (markdownlint MD009); a whitespace-only action description an empty
+    paragraph, so two blank lines in a row (MD012); a blank workflow name a
+    link with no text to click.
+    """
+    from ghaw_auditor.models import ActionInput, ActionRef, ActionType
+
+    checkout = ActionRef(type=ActionType.GITHUB, owner="actions", repo="checkout", ref="v4", source_file="w.yml")
+    workflow = WorkflowMeta(name="  ", path="w.yml", actions_used=[checkout])
+    action = ActionManifest(
+        name="Checkout", description="  \n", inputs={"ref": ActionInput(name="ref", description=" ")}
+    )
+
+    Renderer(tmp_path).render_markdown({"w.yml": workflow}, {checkout.canonical_key(): action}, [], {})
+
+    report = (tmp_path / "report.md").read_text()
+    assert "**Triggers:** none\n" in report
+    assert "- `ref` (optional): No description\n" in report
+    assert "- [`w.yml`](#workflow-w-yml) (`w.yml`)\n" in report
+    assert "\n\n\n" not in report
+    assert not any(line.endswith(" ") for line in report.splitlines())
