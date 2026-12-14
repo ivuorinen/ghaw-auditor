@@ -99,6 +99,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--exclude <glob>` on `scan` (repeatable). `Scanner` already supported
     exclusions but nothing could reach them from the CLI.
 - `--exclude <glob>` on `validate` and `inventory`.
+- `unresolved.json`, and Permissions / Containers subsections in the report's
+    Analysis section.
 - Resolved-action statistics in the analysis section (composite / docker /
     javascript counts, actions missing a description). `Analyzer.analyze_workflows`
     previously accepted the resolved manifests and discarded them.

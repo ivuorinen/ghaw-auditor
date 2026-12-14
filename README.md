@@ -220,7 +220,8 @@ The tool generates structured reports in the output directory:
 **`report.md`** includes:
 
 - Summary (workflow count, action count, violations)
-- Analysis (triggers, runners, secrets, permissions)
+- Analysis (triggers, runners, resolved-action statistics, permissions,
+    containers, secrets)
 - Per-workflow details (jobs, actions used, configuration)
 - Action inventory with inputs
 - Unresolved actions, when any

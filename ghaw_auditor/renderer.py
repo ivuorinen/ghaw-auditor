@@ -110,19 +110,35 @@ class Renderer:
         f.write(f"- **Reusable Workflows:** {analysis.get('reusable_workflows', 0)}\n")
 
         if "triggers" in analysis:
-            f.write("\n### Triggers\n\n")
-            for trigger, count in sorted(analysis["triggers"].items()):
-                f.write(f"- `{trigger}`: {count}\n")
-            f.write("\n")
+            self._write_counts(f, "Triggers", analysis["triggers"])
 
         if "runners" in analysis:
-            f.write("\n### Runners\n\n")
-            for runner, count in sorted(analysis["runners"].items()):
-                f.write(f"- `{runner}`: {count}\n")
-            f.write("\n")
+            self._write_counts(f, "Runners", analysis["runners"])
 
         if "actions" in analysis:
             self._write_actions_analysis(f, analysis["actions"])
+
+        if "permissions" in analysis:
+            permissions = analysis["permissions"]
+            self._write_stats(
+                f,
+                "Permissions",
+                [
+                    ("Workflows declaring permissions", permissions.get("workflows_with_permissions", 0)),
+                    ("Jobs declaring permissions", permissions.get("jobs_with_permissions", 0)),
+                ],
+            )
+
+        if "containers" in analysis:
+            containers = analysis["containers"]
+            self._write_stats(
+                f,
+                "Containers",
+                [
+                    ("Jobs with a container", containers.get("jobs_with_containers", 0)),
+                    ("Jobs with services", containers.get("jobs_with_services", 0)),
+                ],
+            )
 
         if "secrets" in analysis:
             f.write("\n### Secrets\n\n")
@@ -132,6 +148,22 @@ class Renderer:
                 for secret in sorted(secrets):
                     f.write(f"- `{secret}`\n")
                 f.write("\n")
+
+    @staticmethod
+    def _write_counts(f: TextIO, title: str, counts: dict[str, int]) -> None:
+        """Write a subsection listing each name with its count, sorted by name."""
+        f.write(f"\n### {title}\n\n")
+        for name, count in sorted(counts.items()):
+            f.write(f"- `{name}`: {count}\n")
+        f.write("\n")
+
+    @staticmethod
+    def _write_stats(f: TextIO, title: str, rows: list[tuple[str, Any]]) -> None:
+        """Write a subsection of labelled statistics."""
+        f.write(f"\n### {title}\n\n")
+        for label, value in rows:
+            f.write(f"- **{label}:** {value}\n")
+        f.write("\n")
 
     def _write_actions_analysis(self, f: TextIO, actions_analysis: dict[str, Any]) -> None:
         """Write the resolved-action statistics subsection."""
