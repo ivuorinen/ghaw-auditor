@@ -6,7 +6,7 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TextIO
 
 from ghaw_auditor.models import (
     ActionDiff,
@@ -223,7 +223,7 @@ class Differ:
 
         return changes
 
-    def _write_workflow_changes(self, f: Any, workflow_diffs: list[WorkflowDiff]) -> None:
+    def _write_workflow_changes(self, f: TextIO, workflow_diffs: list[WorkflowDiff]) -> None:
         """Write workflow changes section to markdown file."""
         f.write("## Workflow Changes\n\n")
 
@@ -259,7 +259,7 @@ class Differ:
                         f.write(f"  - New: `{change.new_value}`\n")
                 f.write("\n")
 
-    def _write_action_changes(self, f: Any, action_diffs: list[ActionDiff]) -> None:
+    def _write_action_changes(self, f: TextIO, action_diffs: list[ActionDiff]) -> None:
         """Write action changes section to markdown file."""
         f.write("## Action Changes\n\n")
 

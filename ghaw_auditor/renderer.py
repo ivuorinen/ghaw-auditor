@@ -6,9 +6,9 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
-from ghaw_auditor.models import ActionManifest, ActionRef, ActionType, WorkflowMeta
+from ghaw_auditor.models import ActionManifest, ActionRef, ActionType, JobMeta, WorkflowMeta
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +77,7 @@ class Renderer:
 
     def _write_summary(
         self,
-        f: Any,
+        f: TextIO,
         workflows: dict[str, WorkflowMeta],
         actions: dict[str, ActionManifest],
         violations: list[dict[str, Any]],
@@ -88,7 +88,7 @@ class Renderer:
         f.write(f"- **Actions:** {len(actions)}\n")
         f.write(f"- **Policy Violations:** {len(violations)}\n\n")
 
-    def _write_analysis(self, f: Any, analysis: dict[str, Any]) -> None:
+    def _write_analysis(self, f: TextIO, analysis: dict[str, Any]) -> None:
         """Write analysis section to markdown file."""
         if not analysis:
             return
@@ -121,7 +121,7 @@ class Renderer:
                     f.write(f"- `{secret}`\n")
                 f.write("\n")
 
-    def _write_actions_analysis(self, f: Any, actions_analysis: dict[str, Any]) -> None:
+    def _write_actions_analysis(self, f: TextIO, actions_analysis: dict[str, Any]) -> None:
         """Write the resolved-action statistics subsection."""
         f.write("\n### Resolved Actions\n\n")
         f.write(f"- **Total resolved:** {actions_analysis.get('total_resolved', 0)}\n")
@@ -133,7 +133,7 @@ class Renderer:
             f.write(f"- **Missing description:** {len(missing)}\n")
         f.write("\n")
 
-    def _write_job_details(self, f: Any, job_name: str, job: Any) -> None:
+    def _write_job_details(self, f: TextIO, job_name: str, job: JobMeta) -> None:
         """Write job details to markdown file."""
         f.write(f"- **{job_name}**\n")
         f.write(f"  - Runner: `{job.runs_on}`\n")
@@ -167,7 +167,7 @@ class Renderer:
 
                 f.write(f"    - [{display_name}](#{anchor}) ({type_label})\n")
 
-    def _write_workflows(self, f: Any, workflows: dict[str, WorkflowMeta]) -> None:
+    def _write_workflows(self, f: TextIO, workflows: dict[str, WorkflowMeta]) -> None:
         """Write workflows section to markdown file."""
         f.write("\n## Workflows\n\n")
         for path, workflow in sorted(workflows.items()):
@@ -183,7 +183,7 @@ class Renderer:
                 f.write("\n")
 
     def _write_action_header(
-        self, f: Any, key: str, action: ActionManifest, action_ref_map: dict[str, ActionRef]
+        self, f: TextIO, key: str, action: ActionManifest, action_ref_map: dict[str, ActionRef]
     ) -> None:
         """Write action header with key and repository info."""
         anchor = self._create_action_anchor(key)
@@ -200,7 +200,7 @@ class Renderer:
         if action.description:
             f.write(f"{action.description}\n\n")
 
-    def _write_workflows_using_action(self, f: Any, key: str, workflows: dict[str, WorkflowMeta]) -> None:
+    def _write_workflows_using_action(self, f: TextIO, key: str, workflows: dict[str, WorkflowMeta]) -> None:
         """Write section showing workflows that use this action."""
         workflows_using_action = []
         for workflow_path, workflow in workflows.items():
@@ -217,7 +217,7 @@ class Renderer:
                 f.write(f"- [{workflow_name}](#{workflow_anchor}) (`{workflow_path}`)\n")
             f.write("\n</details>\n\n")
 
-    def _write_action_inputs(self, f: Any, action: ActionManifest) -> None:
+    def _write_action_inputs(self, f: TextIO, action: ActionManifest) -> None:
         """Write action inputs section."""
         if action.inputs:
             f.write("<details>\n")
@@ -230,7 +230,7 @@ class Renderer:
             f.write("\n")
 
     def _write_actions_inventory(
-        self, f: Any, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest]
+        self, f: TextIO, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest]
     ) -> None:
         """Write actions inventory section to markdown file."""
         f.write("\n## Actions Inventory\n\n")
@@ -248,7 +248,7 @@ class Renderer:
             self._write_workflows_using_action(f, key, workflows)
             self._write_action_inputs(f, action)
 
-    def _write_violations(self, f: Any, violations: list[dict[str, Any]]) -> None:
+    def _write_violations(self, f: TextIO, violations: list[dict[str, Any]]) -> None:
         """Write violations section to markdown file."""
         if not violations:
             return
