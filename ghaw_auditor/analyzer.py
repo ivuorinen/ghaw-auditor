@@ -77,7 +77,7 @@ class Analyzer:
         runners: dict[str, int] = {}
         for workflow in workflows.values():
             for job in workflow.jobs.values():
-                runner = str(job.runs_on) if isinstance(job.runs_on, list) else job.runs_on
+                runner = job.runs_on if isinstance(job.runs_on, str) else str(job.runs_on)
                 runners[runner] = runners.get(runner, 0) + 1
         return runners
 

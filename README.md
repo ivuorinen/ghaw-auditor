@@ -321,7 +321,9 @@ ghaw-auditor validate --policy-file policy.yml --enforce
 
 ### Security
 
-- Secrets used (`${{ secrets.* }}`)
+- Secrets used: every `secrets.NAME` or `secrets['NAME']` inside any
+    `${{ … }}` expression, including workflow-level `env`; `*` marks
+    `toJSON(secrets)`, which exposes all secrets
 - Permissions (contents, packages, issues, etc.)
 - Service containers (databases, caches)
 - External actions (owner/repo resolution)

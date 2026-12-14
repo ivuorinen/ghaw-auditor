@@ -1,11 +1,12 @@
 """Tests for parser module."""
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
-from ghaw_auditor.models import ActionType, PermissionLevel
+from ghaw_auditor.models import ActionType, PermissionLevel, WorkflowMeta
 from ghaw_auditor.parser import Parser
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -53,6 +54,7 @@ def test_parse_complex_workflow() -> None:
     assert workflow.permissions.pull_requests == PermissionLevel.WRITE
 
     # Environment variables
+    assert isinstance(workflow.env, dict)
     assert workflow.env["NODE_ENV"] == "production"
     assert workflow.env["API_URL"] == "https://api.example.com"
 
@@ -368,6 +370,7 @@ def test_parse_container_dict() -> None:
     assert container is not None
     assert container.image == "node:20"
     assert container.credentials == {"username": "user", "password": "pass"}
+    assert isinstance(container.env, dict)
     assert container.env["NODE_ENV"] == "test"
     assert container.ports == [8080]
     assert container.volumes == ["/tmp:/tmp"]
@@ -668,6 +671,7 @@ jobs:
     parser = Parser(tmp_path)
     workflow = parser.parse_workflow(workflow_file)
 
+    assert isinstance(workflow.env, dict)
     assert workflow.env["STRING_VAR"] == "hello"
     assert workflow.env["BOOL_VAR"] is True
     assert workflow.env["NUMBER_VAR"] == 42
@@ -816,6 +820,72 @@ def test_permission_scope_with_no_value_is_skipped() -> None:
     assert perms.issues == PermissionLevel.WRITE
 
 
+# ============================================================================
+# Real-world syntax, composite references, thread safety, symlinked roots
+# ============================================================================
+
+_REAL_WORLD_CASES: dict[str, tuple[str, Callable[[WorkflowMeta], bool]]] = {
+    "continue_on_error_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    continue-on-error: ${{ matrix.experimental }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].continue_on_error == "${{ matrix.experimental }}",
+    ),
+    "timeout_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ inputs.t }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].timeout_minutes == "${{ inputs.t }}",
+    ),
+    "runs_on_group": (
+        "jobs:\n  t:\n    runs-on:\n      group: my-runners\n      labels: [linux]\n    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].runs_on == {"group": "my-runners", "labels": ["linux"]},
+    ),
+    "service_port_mapping": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    services:\n      pg:\n        image: postgres\n"
+        "        ports:\n          - 5432:5432\n          - 6379\n    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].services["pg"].ports == ["5432:5432", 6379],
+    ),
+    "fail_fast_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: ${{ github.event_name == 'push' }}\n"
+        "      matrix: {a: [1]}\n    steps:\n      - run: echo\n",
+        lambda w: (
+            w.jobs["t"].strategy is not None and w.jobs["t"].strategy.fail_fast == "${{ github.event_name == 'push' }}"
+        ),
+    ),
+    "matrix_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: (
+            w.jobs["t"].strategy is not None and w.jobs["t"].strategy.matrix == "${{ fromJSON(needs.a.outputs.m) }}"
+        ),
+    ),
+    "job_env_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    env: ${{ fromJSON(inputs.env) }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].env_vars == "${{ fromJSON(inputs.env) }}",
+    ),
+    "workflow_env_null_value": (
+        "env:\n  FOO:\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+        lambda w: w.env == {"FOO": None},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_REAL_WORLD_CASES))
+def test_parser_accepts_valid_github_actions_syntax(case: str, tmp_path: Path) -> None:
+    """Valid syntax the models used to reject parses and keeps its value verbatim.
+
+    Each of these raised ValidationError before, and a workflow that failed to
+    parse escaped every policy rule.
+    """
+    body, check = _REAL_WORLD_CASES[case]
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text("on: push\n" + body)
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert check(workflow)
+
+
 def test_parse_workflow_rejects_non_mapping_document(tmp_path: Path) -> None:
     """A YAML list is not a workflow; the error names the problem instead of an AttributeError."""
     workflow_file = tmp_path / "w.yml"
@@ -869,3 +939,50 @@ def test_parser_is_safe_to_share_across_threads() -> None:
         results = list(pool.map(parse, range(200)))
 
     assert results == [(f"action-{i}", 20, True) for i in range(200)]
+
+
+def test_parser_accepts_repository_reached_through_symlink(tmp_path: Path) -> None:
+    """A repo path containing a symlink resolves to the same relative workflow path."""
+    real = tmp_path / "real"
+    workflows = real / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    workflow_file = workflows / "ci.yml"
+    workflow_file.write_text("on: push\njobs: {}\n")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+
+    parser = Parser(link)
+
+    assert parser.parse_workflow(link / ".github" / "workflows" / "ci.yml").path == ".github/workflows/ci.yml"
+    assert parser.parse_workflow(workflow_file).path == ".github/workflows/ci.yml"
+
+
+def test_secret_extraction_covers_every_expression_form(tmp_path: Path) -> None:
+    """Fallbacks, index syntax, toJSON(secrets) and workflow-level env all count."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(
+        "on: push\n"
+        "env:\n  TOP: ${{ secrets.TOP_LEVEL }}\n"
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: echo\n        env:\n"
+        "          A: ${{ secrets.DEPLOY_KEY || github.token }}\n"
+        "          B: ${{ secrets['NPM_TOKEN'] }}\n"
+        "      - run: echo '${{ toJSON(secrets) }}'\n"
+        "      - run: echo\n        with:\n          args: ['${{ secrets.IN_LIST }}']\n"
+    )
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert workflow.secrets_used == {"TOP_LEVEL", "DEPLOY_KEY", "NPM_TOKEN", "IN_LIST", "*"}
+
+
+@pytest.mark.parametrize("scope", ["attestations", "discussions", "models"])
+def test_newer_permission_scopes_are_kept(scope: str, tmp_path: Path) -> None:
+    """Scopes GitHub added later are parsed instead of dropped as unrecognised."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(f"on: push\npermissions:\n  {scope}: read\njobs: {{}}\n")
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert workflow.permissions is not None
+    assert getattr(workflow.permissions, scope) == PermissionLevel.READ

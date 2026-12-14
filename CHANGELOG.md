@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     not be parsed was logged and skipped, so `--enforce` judged only the files
     that parsed and exited 0. Such files are now listed, `--enforce` exits 1, and
     `validate` no longer prints "No policy violations found" while any exist.
+- **Valid workflow syntax is accepted.** `${{ }}` expressions in
+    `continue-on-error`, `timeout-minutes`, `strategy` and `env`, runner-group
+    `runs-on` mappings, `host:container` port mappings and null env values raised
+    `ValidationError`, which (with the skip above) exempted the workflow from policy.
 - **Actions inside local composite actions are checked.** The action-level rules
     follow `uses: ./…` into composite actions, transitively; wrapping a denied or
     unpinned action in one bypassed every rule.
@@ -61,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `validate` does; it validated nothing and always exited 0.
 - **Manifest parsing is thread-safe.** Resolver threads shared one ruamel `YAML`
     instance; concurrent parses failed or returned another manifest's inputs.
+- **Permission scopes `attestations`, `discussions` and `models` are kept**
+    instead of being dropped as unrecognised.
+- **The secrets inventory finds every reference form:** `||` fallbacks,
+    `secrets['NAME']`, workflow-level `env`, and `toJSON(secrets)` (listed as `*`).
 - **`require_pinned_actions` covers `docker://` actions**, which must carry an
     `@sha256:` digest.
 - **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
@@ -69,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The disk cache never deserializes stored data.** diskcache unpickled cached
     rows (CVE-2025-69872, no fixed release); the cache is now a sqlite3 table of
     strings in an owner-only directory.
+- A repository path reached through a symlink no longer makes every workflow
+    fail to parse.
 
 ### Added
 
@@ -107,6 +117,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `GitHubClient` no longer accepts `base_url`; file content always
     came from raw.githubusercontent.com, so a custom API host would have sent its
     token to github.com.
+- **Breaking:** model changes. `JobMeta.runs_on`, `timeout_minutes`,
+    `continue_on_error`, `Strategy` fields, container/service `ports` and env
+    mappings accept the wider types above; `Service` subclasses `Container`;
+    `ActionManifest.actions_used` lists a composite's step references;
+    `models.AuditReport` (unused) is removed; violations are typed as
+    `models.Violation`; `PolicyValidator.validate` takes an optional mapping of
+    local action manifests.
 - README installs from this repository (`uvx --from
     git+https://github.com/ivuorinen/ghaw-auditor`): `ghaw-auditor` is not
     published on PyPI, so the bare name resolved to whoever registers it.

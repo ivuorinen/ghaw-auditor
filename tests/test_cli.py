@@ -929,3 +929,20 @@ def test_validate_enforce_catches_actions_wrapped_in_local_composite(tmp_path: P
     flat = _flat(result.output)
     assert "Action evil/a is denied by policy (via ./.github/actions/setup)" in flat
     assert "Action evil/a is not pinned to SHA: main (via ./.github/actions/setup)" in flat
+
+
+def test_validate_enforce_reports_violations_in_workflow_with_service_port_mapping(tmp_path: Path) -> None:
+    """A Postgres-style port mapping used to make the workflow unparseable and exempt from policy."""
+    repo = _write_repo(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": _READ_ONLY
+            + "jobs:\n  t:\n    runs-on: ubuntu-latest\n    services:\n      pg:\n        image: postgres\n"
+            "        ports: ['5432:5432']\n    steps:\n      - uses: evil/action@main\n"
+        },
+    )
+
+    result = runner.invoke(app, ["validate", "--repo", str(repo), "--enforce"])
+
+    assert result.exit_code == 1
+    assert "Action evil/action is not pinned to SHA: main" in _flat(result.output)

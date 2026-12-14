@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -27,13 +28,29 @@ from ghaw_auditor.models import (
 
 logger = logging.getLogger(__name__)
 
+# Secret references are found inside expression bodies, not by matching a whole
+# `${{ secrets.NAME }}`: that missed `secrets.A || github.token`, `secrets['A']`
+# and `toJSON(secrets)`, which exposes every secret.
+_EXPRESSION_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
+_SECRET_REF_RE = re.compile(r"\bsecrets\s*(?:\.\s*(\w+)|\[\s*['\"]([^'\"]+)['\"]\s*\])")
+_ALL_SECRETS_RE = re.compile(r"\btoJSON\s*\(\s*secrets\s*\)", re.IGNORECASE)
+
+# Recorded in `secrets_used` when an expression serialises the whole secrets
+# context (`toJSON(secrets)`): every secret is exposed, not a named one.
+ALL_SECRETS = "*"
+
 
 class Parser:
     """Parse workflow and action YAML files."""
 
     def __init__(self, repo_path: Path | None = None) -> None:
-        """Initialize parser."""
-        self.repo_path = repo_path or Path.cwd()
+        """Initialize parser.
+
+        The path is resolved because Scanner yields resolved file paths; an
+        unresolved root reached through a symlink (macOS ``/var``) made every
+        ``relative_to`` call fail.
+        """
+        self.repo_path = (repo_path or Path.cwd()).resolve()
 
     @staticmethod
     def _load(content: str) -> Any:
@@ -76,9 +93,9 @@ class Parser:
                         secrets=call_data.get("secrets", {}),
                     )
 
-        # Parse jobs
+        # Parse jobs. Workflow-level env and defaults can reference secrets too.
         jobs = {}
-        secrets_used: set[str] = set()
+        secrets_used: set[str] = self._extract_secrets([env, defaults])
         actions_used: list[ActionRef] = []
 
         jobs_data = data.get("jobs")
@@ -91,7 +108,7 @@ class Parser:
 
         return WorkflowMeta(
             name=name,
-            path=str(path.relative_to(self.repo_path)),
+            path=str(path.resolve().relative_to(self.repo_path)),
             triggers=triggers,
             permissions=permissions,
             concurrency=concurrency,
@@ -200,7 +217,7 @@ class Parser:
         actions_used = self._extract_job_actions(data, uses, is_reusable_call, path)
 
         # Extract secrets from entire job content
-        secrets_used: set[str] = set(self._extract_secrets(str(data)))
+        secrets_used: set[str] = self._extract_secrets(data)
 
         job_data = {
             "name": name,
@@ -319,40 +336,35 @@ class Parser:
 
         raise ValueError(f"Invalid reusable workflow reference: {uses}")
 
+    @staticmethod
+    def _container_fields(data: Any) -> dict[str, Any]:
+        """Map a `container:` or `services.<name>:` value onto Container fields.
+
+        A bare string is shorthand for the image. Shared by job containers and
+        service containers so the two cannot drift apart.
+        """
+        if isinstance(data, str):
+            return {"image": data}
+        return {
+            "image": data.get("image", ""),
+            "credentials": data.get("credentials"),
+            "env": data.get("env", {}),
+            "ports": data.get("ports", []),
+            "volumes": data.get("volumes", []),
+            "options": data.get("options"),
+        }
+
     def _parse_container(self, data: Any) -> Container | None:
         """Parse container configuration."""
         if data is None:
             return None
-        if isinstance(data, str):
-            return Container(image=data)
-        return Container(
-            image=data.get("image", ""),
-            credentials=data.get("credentials"),
-            env=data.get("env", {}),
-            ports=data.get("ports", []),
-            volumes=data.get("volumes", []),
-            options=data.get("options"),
-        )
+        return Container(**self._container_fields(data))
 
     def _parse_services(self, data: dict[str, Any] | None) -> dict[str, Service]:
         """Parse services."""
         if data is None:
             return {}
-        services = {}
-        for name, svc_data in data.items():
-            if isinstance(svc_data, str):
-                services[name] = Service(name=name, image=svc_data)
-            else:
-                services[name] = Service(
-                    name=name,
-                    image=svc_data.get("image", ""),
-                    credentials=svc_data.get("credentials"),
-                    env=svc_data.get("env", {}),
-                    ports=svc_data.get("ports", []),
-                    volumes=svc_data.get("volumes", []),
-                    options=svc_data.get("options"),
-                )
-        return services
+        return {name: Service(name=name, **self._container_fields(svc_data)) for name, svc_data in data.items()}
 
     def _parse_strategy(self, data: Any) -> Strategy | None:
         """Parse strategy."""
@@ -364,14 +376,32 @@ class Parser:
             max_parallel=data.get("max-parallel"),
         )
 
-    def _extract_secrets(self, content: str) -> set[str]:
-        """Extract secret references from content."""
-        secrets = set()
-        # Match ${{ secrets.NAME }}
-        pattern = r"\$\{\{\s*secrets\.(\w+)\s*\}\}"
-        for match in re.finditer(pattern, content):
-            secrets.add(match.group(1))
-        return secrets
+    @classmethod
+    def _iter_strings(cls, value: Any) -> Iterator[str]:
+        """Yield every string value in parsed YAML (mapping keys are not expressions)."""
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from cls._iter_strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from cls._iter_strings(item)
+
+    def _extract_secrets(self, content: Any) -> set[str]:
+        """Collect secret names referenced in any `${{ … }}` expression in content.
+
+        ``content`` is parsed YAML (or a string). Every expression body is
+        searched, so `secrets.A || github.token` and `secrets['A']` count;
+        `toJSON(secrets)` adds :data:`ALL_SECRETS` because it exposes them all.
+        """
+        found: set[str] = set()
+        for text in self._iter_strings(content):
+            for expression in _EXPRESSION_RE.findall(text):
+                found.update(dotted or indexed for dotted, indexed in _SECRET_REF_RE.findall(expression))
+                if _ALL_SECRETS_RE.search(expression):
+                    found.add(ALL_SECRETS)
+        return found
 
     def parse_action(self, path: Path) -> ActionManifest:
         """Parse an action.yml file."""

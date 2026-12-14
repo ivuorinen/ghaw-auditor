@@ -31,7 +31,8 @@ class AuditServiceFactory:
         """Create configured audit service.
 
         Args:
-            repo_path: Path to repository
+            repo_path: Path to repository (resolved here, so every component
+                compares paths against the same root)
             token: GitHub API token
             offline: Disable API calls
             cache_dir: Cache directory path
@@ -44,7 +45,7 @@ class AuditServiceFactory:
         Returns:
             Configured AuditService instance
         """
-        # Core components (always created)
+        repo_path = repo_path.resolve()
         scanner = Scanner(repo_path, exclude_patterns=exclude_patterns or [])
         parser = Parser(repo_path)
         analyzer = Analyzer()
