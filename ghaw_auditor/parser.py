@@ -52,6 +52,8 @@ class Parser:
 
         if not data:
             raise ValueError(f"Empty workflow file: {path}")
+        if not isinstance(data, dict):
+            raise ValueError(f"Workflow file must contain a YAML mapping: {path}")
 
         name = data.get("name", path.stem)
         triggers = self._extract_triggers(data.get("on", {}))
@@ -421,6 +423,14 @@ class Parser:
         is_docker = using in ("docker", "Dockerfile")
         is_javascript = using.startswith("node")
 
+        # A composite action runs other actions; record them so policy can check
+        # what a workflow reaches through `uses: ./local-composite`.
+        actions_used: list[ActionRef] = []
+        if is_composite:
+            for step in runs.get("steps") or []:
+                if isinstance(step, dict) and "uses" in step:
+                    actions_used.append(self._parse_action_ref(step["uses"], Path(origin)))
+
         return ActionManifest(
             name=name,
             description=description,
@@ -432,4 +442,5 @@ class Parser:
             is_composite=is_composite,
             is_docker=is_docker,
             is_javascript=is_javascript,
+            actions_used=actions_used,
         )

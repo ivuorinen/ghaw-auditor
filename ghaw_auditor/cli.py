@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
 
 import typer
 from pydantic import ValidationError
 from rich.console import Console
 from rich.logging import RichHandler
+from rich.markup import escape
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
@@ -17,9 +17,8 @@ from ghaw_auditor import __version__
 from ghaw_auditor.analyzer import Analyzer
 from ghaw_auditor.differ import Differ
 from ghaw_auditor.factory import AuditServiceFactory
-from ghaw_auditor.models import Policy
+from ghaw_auditor.models import Policy, Violation
 from ghaw_auditor.parser import Parser
-from ghaw_auditor.policy import PolicyValidator
 from ghaw_auditor.renderer import Renderer
 from ghaw_auditor.scanner import Scanner
 from ghaw_auditor.services import DiffService, ScanResult
@@ -123,9 +122,36 @@ def _write_baseline(result: ScanResult, baseline_path: Path, commit_sha: str | N
     console.print(f"[green]Baseline saved to {baseline_path}[/green]")
 
 
-def _enforce_policy(violations: list[dict[str, Any]]) -> None:
-    """Enforce policy and exit if errors found."""
-    error_violations = [v for v in violations if v.get("severity") == "error"]
+def _report_parse_errors(parse_errors: dict[str, str]) -> None:
+    """List files the run could not parse, so a partial result never reads as complete."""
+    if not parse_errors:
+        return
+    console.print(f"[yellow]Could not parse {len(parse_errors)} file(s); they were not checked:[/yellow]")
+    for path, reason in sorted(parse_errors.items()):
+        console.print(f"  [yellow]•[/yellow] {escape(path)}: {escape(reason)}")
+
+
+def _print_scan_summary(result: ScanResult) -> None:
+    """Print counts, violations and unparsed files for a scan."""
+    console.print(f"Found {result.workflow_count} workflows and {result.action_count} actions")
+    console.print(f"Found {result.unique_action_count} unique action references")
+
+    if result.violations:
+        console.print(f"Found {len(result.violations)} policy violations")
+    _report_parse_errors(result.parse_errors)
+
+
+def _enforce_policy(violations: list[Violation], parse_errors: dict[str, str] | None = None) -> None:
+    """Exit 1 on error-severity violations or on any file that could not be verified.
+
+    An unparsed workflow or local action is treated as a failure, not skipped:
+    passing enforcement on the files that happened to parse would let any
+    unreadable workflow escape every rule.
+    """
+    if parse_errors:
+        console.print(f"[red]Policy enforcement failed: {len(parse_errors)} file(s) could not be verified[/red]")
+        raise typer.Exit(1)
+    error_violations = [v for v in violations if v["severity"] == "error"]
     if error_violations:
         console.print(f"[red]Policy enforcement failed: {len(error_violations)} errors[/red]")
         raise typer.Exit(1)
@@ -181,12 +207,7 @@ def scan(
             console.print("[cyan]Scanning repository...[/cyan]")
             result = service.scan(offline=offline)
 
-            # Display summary
-            console.print(f"Found {result.workflow_count} workflows and {result.action_count} actions")
-            console.print(f"Found {result.unique_action_count} unique action references")
-
-            if result.violations:
-                console.print(f"Found {len(result.violations)} policy violations")
+            _print_scan_summary(result)
 
             # Render reports
             renderer = Renderer(output)
@@ -203,8 +224,8 @@ def scan(
 
         # Enforce policy before declaring success, so an enforced failure never
         # prints the success banner.
-        if enforce and result.violations:
-            _enforce_policy(result.violations)
+        if enforce:
+            _enforce_policy(result.violations, result.parse_errors)
 
         console.print(f"[green]✓ Audit complete! Reports in {output}[/green]")
 
@@ -262,44 +283,28 @@ def validate(
 ) -> None:
     """Validate workflows against policy."""
     setup_logging(verbose)
-    logger = logging.getLogger(__name__)
 
     repo_path = Path(repo).resolve()
-    scanner = Scanner(repo_path)
-    parser = Parser(repo_path)
-
-    workflow_files = scanner.find_workflows()
-    workflows = {}
-
-    for wf_file in workflow_files:
-        try:
-            workflow = parser.parse_workflow(wf_file)
-            rel_path = str(wf_file.relative_to(repo_path))
-            workflows[rel_path] = workflow
-        except Exception as e:
-            logger.error(f"Failed to parse {wf_file}: {e}")
-            if verbose:
-                logger.exception(e)
-
     # An explicit --policy-file is honoured; with none given, fall back to the
     # documented defaults.
     policy = _load_policy(policy_file) or Policy()
 
-    validator = PolicyValidator(policy)
-    violations = validator.validate(workflows)
+    with AuditServiceFactory.create(repo_path=repo_path, offline=True, policy=policy) as service:
+        result = service.scan(offline=True)
 
+    violations = result.violations
     if violations:
         console.print(f"\n[yellow]Found {len(violations)} policy violations:[/yellow]\n")
         for v in violations:
-            severity = v.get("severity", "warning").upper()
+            severity = v["severity"].upper()
             color = "red" if severity == "ERROR" else "yellow"
             console.print(f"[{color}]{severity}[/{color}] {v['workflow']}: {v['message']}")
+    _report_parse_errors(result.parse_errors)
 
-        if enforce:
-            errors = [v for v in violations if v.get("severity") == "error"]
-            if errors:
-                raise typer.Exit(1)
-    else:
+    if enforce:
+        _enforce_policy(violations, result.parse_errors)
+
+    if not violations and not result.parse_errors:
         console.print("[green]✓ No policy violations found[/green]")
 
 

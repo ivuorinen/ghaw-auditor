@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -70,6 +70,10 @@ class ActionManifest(BaseModel):
     is_composite: bool = False
     is_docker: bool = False
     is_javascript: bool = False
+    # `uses:` references of a composite action's steps. Policy follows these from
+    # a workflow's local `uses: ./…` so wrapping an action in a composite does not
+    # take it out of reach of the pinning and allow/deny rules.
+    actions_used: list[ActionRef] = Field(default_factory=list)
 
 
 class PermissionLevel(StrEnum):
@@ -178,6 +182,18 @@ class WorkflowMeta(BaseModel):
     reusable_contract: ReusableContract | None = None
     secrets_used: set[str] = Field(default_factory=set)
     actions_used: list[ActionRef] = Field(default_factory=list)
+
+
+class Violation(TypedDict):
+    """One policy violation, as written to violations.json.
+
+    Defined once so mypy checks every place a violation is built or read.
+    """
+
+    workflow: str
+    rule: str
+    severity: Literal["error", "warning"]
+    message: str
 
 
 class Policy(BaseModel):

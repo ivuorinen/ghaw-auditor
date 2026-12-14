@@ -816,6 +816,38 @@ def test_permission_scope_with_no_value_is_skipped() -> None:
     assert perms.issues == PermissionLevel.WRITE
 
 
+def test_parse_workflow_rejects_non_mapping_document(tmp_path: Path) -> None:
+    """A YAML list is not a workflow; the error names the problem instead of an AttributeError."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text("- a\n- b\n")
+
+    with pytest.raises(ValueError, match="must contain a YAML mapping"):
+        Parser(tmp_path).parse_workflow(workflow_file)
+
+
+def test_composite_action_records_step_references() -> None:
+    """A composite action's step `uses:` are recorded so policy can follow them."""
+    manifest = Parser(Path.cwd()).parse_action_content(
+        "name: setup\nruns:\n  using: composite\n  steps:\n    - run: echo\n"
+        "    - uses: evil/action@main\n    - uses: ./.github/actions/inner\n",
+        origin=".github/actions/setup/action.yml",
+    )
+
+    assert [a.canonical_key() for a in manifest.actions_used] == [
+        "evil/action@main",
+        "local:./.github/actions/inner",
+    ]
+
+
+def test_non_composite_action_records_no_step_references() -> None:
+    """Only composite actions run other actions."""
+    manifest = Parser(Path.cwd()).parse_action_content(
+        "name: js\nruns:\n  using: node20\n  main: index.js\n", origin="action.yml"
+    )
+
+    assert manifest.actions_used == []
+
+
 def test_parser_is_safe_to_share_across_threads() -> None:
     """The resolver calls one Parser from a thread pool; each parse returns its own document.
 

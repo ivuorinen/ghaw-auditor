@@ -26,6 +26,18 @@ def _flat(output: str) -> str:
     return " ".join(re.sub(r"[│╭╮╰╯─]", " ", plain).split())
 
 
+def _write_repo(root: Path, files: dict[str, str]) -> Path:
+    """Create the given files (relative path -> content) under root."""
+    for rel, body in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+    return root
+
+
+_READ_ONLY = "on: push\npermissions: {contents: read}\n"
+
+
 def test_scan_command_basic(tmp_path: Path) -> None:
     """Test basic scan command."""
     output_dir = tmp_path / "output"
@@ -840,3 +852,80 @@ def test_policy_file_with_invalid_utf8_is_a_parameter_error(tmp_path: Path) -> N
 
     assert result.exit_code != 0
     assert "Cannot read policy file" in result.output
+
+
+def test_validate_enforce_fails_when_a_workflow_cannot_be_parsed(tmp_path: Path) -> None:
+    """An unparseable workflow is unverified, so --enforce must not pass."""
+    repo = _write_repo(
+        tmp_path, {".github/workflows/ok.yml": _READ_ONLY + "jobs: {}\n", ".github/workflows/bad.yml": "- list\n"}
+    )
+
+    result = runner.invoke(app, ["validate", "--repo", str(repo), "--enforce"])
+
+    assert result.exit_code == 1
+    assert "could not be verified" in _flat(result.output)
+    assert "No policy violations found" not in result.output
+
+
+def test_validate_lists_unparsed_files_without_claiming_success(tmp_path: Path) -> None:
+    """Without --enforce the run exits 0 but names the unparsed file and prints no success line."""
+    repo = _write_repo(tmp_path, {".github/workflows/bad.yml": "- list\n"})
+
+    result = runner.invoke(app, ["validate", "--repo", str(repo)])
+
+    assert result.exit_code == 0
+    assert ".github/workflows/bad.yml" in _flat(result.output)
+    assert "No policy violations found" not in result.output
+
+
+def test_scan_enforce_fails_when_a_workflow_cannot_be_parsed(tmp_path: Path) -> None:
+    """scan --enforce fails on an unparsed workflow, as validate does."""
+    repo = _write_repo(tmp_path / "repo", {".github/workflows/bad.yml": "- list\n"})
+
+    result = runner.invoke(
+        app, ["scan", "--repo", str(repo), "--offline", "--enforce", "--output", str(tmp_path / "o")]
+    )
+
+    assert result.exit_code == 1
+    assert "could not be verified" in _flat(result.output)
+
+
+def test_scan_enforce_applies_default_policy_without_policy_file(tmp_path: Path) -> None:
+    """scan --enforce with no --policy-file enforces the documented defaults, like validate."""
+    repo = _write_repo(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": _READ_ONLY
+            + "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: evil/action@main\n"
+        },
+    )
+
+    result = runner.invoke(
+        app, ["scan", "--repo", str(repo), "--offline", "--enforce", "--output", str(tmp_path / "o")]
+    )
+
+    assert result.exit_code == 1
+    assert "Policy enforcement failed: 1 errors" in _flat(result.output)
+
+
+def test_validate_enforce_catches_actions_wrapped_in_local_composite(tmp_path: Path) -> None:
+    """Wrapping a denied, unpinned action in a local composite no longer bypasses policy."""
+    repo = _write_repo(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": _READ_ONLY
+            + "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/setup\n",
+            ".github/actions/setup/action.yml": (
+                "name: s\nruns:\n  using: composite\n  steps:\n    - uses: evil/a@main\n"
+            ),
+        },
+    )
+    policy = tmp_path / "policy.yml"
+    policy.write_text("denied_actions: ['evil/*']\n")
+
+    result = runner.invoke(app, ["validate", "--repo", str(repo), "--enforce", "--policy-file", str(policy)])
+
+    assert result.exit_code == 1
+    flat = _flat(result.output)
+    assert "Action evil/a is denied by policy (via ./.github/actions/setup)" in flat
+    assert "Action evil/a is not pinned to SHA: main (via ./.github/actions/setup)" in flat

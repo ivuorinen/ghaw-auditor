@@ -24,12 +24,15 @@ L5  models.py                       pydantic contracts (leaf)
 ```
 
 `AuditService.scan` covers discovery through validation and **stops there** — it
-calls only `scanner`, `parser`, `analyzer`, `resolver` and `validator`:
+calls only `scanner`, `parser`, `analyzer`, `resolver` and `validator`. It parses
+first-party action manifests as well as workflows, so the validator can follow
+local composite actions, and it records every file it could not parse in
+`ScanResult.parse_errors`:
 
 ```text
 scanner.find_workflows ─┐
                         ├─> parser.parse_workflow ─> analyzer.deduplicate_actions
-scanner.find_actions ───┘                                           │
+scanner.find_actions ───┘   parser.parse_action                     │
                                                                     v
                                             resolver.resolve_actions (network)
                                                                     │

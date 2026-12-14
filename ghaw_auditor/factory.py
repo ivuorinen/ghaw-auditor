@@ -36,7 +36,9 @@ class AuditServiceFactory:
             offline: Disable API calls
             cache_dir: Cache directory path
             concurrency: API concurrency level
-            policy: Policy configuration
+            policy: Policy configuration; ``None`` applies the documented
+                defaults, so ``scan --enforce`` without ``--policy-file``
+                enforces the same rules as ``validate --enforce``
             exclude_patterns: File exclusion patterns
 
         Returns:
@@ -47,6 +49,7 @@ class AuditServiceFactory:
         parser = Parser(repo_path)
         analyzer = Analyzer()
         cache = Cache(cache_dir)
+        validator = PolicyValidator(policy or Policy())
 
         # This is the composition root, so it owns every OS resource it opens and
         # hands ownership to the service, which closes them on exit.
@@ -58,10 +61,5 @@ class AuditServiceFactory:
             client = GitHubClient(token)
             closeables.append(client)
             resolver = Resolver(client, cache, repo_path, concurrency)
-
-        # Optional validator (only if policy provided)
-        validator = None
-        if policy:
-            validator = PolicyValidator(policy)
 
         return AuditService(scanner, parser, analyzer, resolver, validator, closeables=closeables)

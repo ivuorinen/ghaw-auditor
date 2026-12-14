@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from ghaw_auditor.models import ActionManifest, JobMeta, WorkflowMeta
+from ghaw_auditor.models import ActionManifest, JobMeta, Violation, WorkflowMeta
 from ghaw_auditor.renderer import Renderer
 
 
@@ -34,7 +34,7 @@ def test_render_json(tmp_path: Path) -> None:
         )
     }
 
-    violations = [
+    violations: list[Violation] = [
         {
             "workflow": "test.yml",
             "rule": "test_rule",
@@ -86,7 +86,7 @@ def test_render_markdown(tmp_path: Path) -> None:
         )
     }
 
-    violations = [
+    violations: list[Violation] = [
         {
             "workflow": "test.yml",
             "rule": "require_pinned_actions",

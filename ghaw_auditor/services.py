@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from ghaw_auditor.analyzer import Analyzer
@@ -12,6 +13,7 @@ from ghaw_auditor.differ import Differ
 from ghaw_auditor.models import (
     ActionDiff,
     ActionManifest,
+    Violation,
     WorkflowDiff,
     WorkflowMeta,
 )
@@ -32,15 +34,22 @@ class Closeable(Protocol):
 
 @dataclass
 class ScanResult:
-    """Result of a scan operation."""
+    """Result of a scan operation.
+
+    ``parse_errors`` maps a workflow or local-action path to the reason it could
+    not be parsed. A non-empty mapping means every other field describes only part
+    of the repository, so callers must not report a clean policy result from it:
+    an unparsed file is unverified, not compliant.
+    """
 
     workflows: dict[str, WorkflowMeta]
     actions: dict[str, ActionManifest]
-    violations: list[dict[str, Any]]
+    violations: list[Violation]
     analysis: dict[str, Any]
     workflow_count: int
     action_count: int
     unique_action_count: int
+    parse_errors: dict[str, str] = field(default_factory=dict)
 
 
 class AuditService:
@@ -85,40 +94,63 @@ class AuditService:
         """Context manager exit."""
         self.close()
 
+    def _relative(self, path: Path) -> str:
+        """Path relative to the scanned repository, as used for result keys."""
+        return str(path.relative_to(self.scanner.repo_path))
+
+    def _parse_local_actions(self, action_files: list[Path], parse_errors: dict[str, str]) -> dict[str, ActionManifest]:
+        """Parse every first-party action manifest, keyed by its directory.
+
+        The key is the action directory relative to the repository in POSIX form
+        (``.github/actions/setup``), which is what a workflow's ``uses: ./…``
+        reference names. The policy validator follows these to check the actions
+        a local composite action runs; a manifest that fails to parse is recorded
+        in ``parse_errors`` because its nested references are then unverified.
+        """
+        manifests: dict[str, ActionManifest] = {}
+        for action_file in action_files:
+            rel_path = self._relative(action_file)
+            try:
+                manifest = self.parser.parse_action(action_file)
+            except Exception as e:  # recorded as unverified, never dropped
+                parse_errors[rel_path] = f"{type(e).__name__}: {e}"
+                logger.error(f"Failed to parse action {rel_path}: {e}")
+                continue
+            manifests[action_file.parent.relative_to(self.scanner.repo_path).as_posix()] = manifest
+        return manifests
+
     def scan(self, offline: bool = False) -> ScanResult:
         """Execute scan workflow and return results."""
-        # Find files
         workflow_files = self.scanner.find_workflows()
         action_files = self.scanner.find_actions()
+        parse_errors: dict[str, str] = {}
 
-        # Parse workflows
-        workflows = {}
-        all_actions = []
-
+        workflows: dict[str, WorkflowMeta] = {}
         for wf_file in workflow_files:
+            rel_path = self._relative(wf_file)
             try:
-                workflow = self.parser.parse_workflow(wf_file)
-                rel_path = str(wf_file.relative_to(self.scanner.repo_path))
-                workflows[rel_path] = workflow
-                all_actions.extend(workflow.actions_used)
+                workflows[rel_path] = self.parser.parse_workflow(wf_file)
             except Exception as e:
-                logger.error(f"Failed to parse workflow {wf_file}: {e}")
+                # Any failure, including malformed shapes that surface as
+                # AttributeError/TypeError deep in the parser, leaves this file
+                # unverified. Record it so enforcement cannot pass without it.
+                parse_errors[rel_path] = f"{type(e).__name__}: {e}"
+                logger.error(f"Failed to parse workflow {rel_path}: {e}")
 
-        # Deduplicate actions
+        local_actions = self._parse_local_actions(action_files, parse_errors)
+
+        all_actions = [action for workflow in workflows.values() for action in workflow.actions_used]
         unique_actions = self.analyzer.deduplicate_actions(all_actions)
 
-        # Resolve actions
-        actions = {}
+        actions: dict[str, ActionManifest] = {}
         if not offline and self.resolver:
             actions = self.resolver.resolve_actions(list(unique_actions.values()))
 
-        # Analyze
         analysis = self.analyzer.analyze_workflows(workflows, actions)
 
-        # Validate
-        violations = []
+        violations: list[Violation] = []
         if self.validator:
-            violations = self.validator.validate(workflows)
+            violations = self.validator.validate(workflows, local_actions)
 
         return ScanResult(
             workflows=workflows,
@@ -128,6 +160,7 @@ class AuditService:
             workflow_count=len(workflow_files),
             action_count=len(action_files),
             unique_action_count=len(unique_actions),
+            parse_errors=parse_errors,
         )
 
 

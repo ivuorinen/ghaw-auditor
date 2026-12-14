@@ -225,3 +225,67 @@ def test_diff_service_compare_no_baseline(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         diff_service.compare({}, {})
+
+
+def _make(root: Path, files: dict[str, str]) -> Path:
+    """Create files (relative path -> content) under root."""
+    for rel, body in files.items():
+        target = root / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
+    return root
+
+
+def _service(root: Path, policy: Policy | None = None) -> AuditService:
+    """Offline AuditService over root with the given (or default) policy."""
+    return AuditService(Scanner(root), Parser(root), Analyzer(), validator=PolicyValidator(policy or Policy()))
+
+
+def test_scan_records_unparseable_workflow_instead_of_dropping_it(tmp_path: Path) -> None:
+    """A workflow that fails to parse is reported in parse_errors, not silently omitted."""
+    _make(
+        tmp_path,
+        {
+            ".github/workflows/good.yml": "on: push\njobs: {}\n",
+            ".github/workflows/bad.yml": "- not\n- a mapping\n",
+        },
+    )
+
+    result = _service(tmp_path).scan(offline=True)
+
+    assert list(result.workflows) == [".github/workflows/good.yml"]
+    assert list(result.parse_errors) == [".github/workflows/bad.yml"]
+    assert "must contain a YAML mapping" in result.parse_errors[".github/workflows/bad.yml"]
+
+
+def test_scan_validates_actions_inside_local_composite(tmp_path: Path) -> None:
+    """The scan parses local actions so policy sees what a composite runs."""
+    _make(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - uses: ./.github/actions/setup\n"
+            ),
+            ".github/actions/setup/action.yml": (
+                "name: setup\nruns:\n  using: composite\n  steps:\n    - uses: evil/action@main\n"
+            ),
+        },
+    )
+
+    result = _service(tmp_path, Policy(denied_actions=["evil/*"])).scan(offline=True)
+
+    assert sorted(v["message"] for v in result.violations) == [
+        "Action evil/action is denied by policy (via ./.github/actions/setup)",
+        "Action evil/action is not pinned to SHA: main (via ./.github/actions/setup)",
+    ]
+    assert result.parse_errors == {}
+
+
+def test_scan_records_unparseable_local_action(tmp_path: Path) -> None:
+    """A local action that cannot be parsed leaves its nested references unverified."""
+    _make(tmp_path, {"broken/action.yml": ""})
+
+    result = _service(tmp_path).scan(offline=True)
+
+    assert list(result.parse_errors) == ["broken/action.yml"]

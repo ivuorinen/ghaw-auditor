@@ -1,7 +1,18 @@
 """Tests for policy validator."""
 
-from ghaw_auditor.models import ActionRef, ActionType, JobMeta, PermissionLevel, Permissions, Policy, WorkflowMeta
-from ghaw_auditor.policy import PolicyValidator
+import pytest
+
+from ghaw_auditor.models import (
+    ActionManifest,
+    ActionRef,
+    ActionType,
+    JobMeta,
+    PermissionLevel,
+    Permissions,
+    Policy,
+    WorkflowMeta,
+)
+from ghaw_auditor.policy import PolicyValidator, local_action_key
 
 
 def test_policy_validator_initialization() -> None:
@@ -452,3 +463,97 @@ def test_action_present_in_the_allowlist_produces_no_violation() -> None:
     policy = Policy(require_pinned_actions=False, min_permissions=False, allowed_actions=["actions/*"])
 
     assert PolicyValidator(policy).validate({"w.yml": _workflow_with([ref])}) == []
+
+
+def _read_only_workflow(*refs: ActionRef) -> WorkflowMeta:
+    """Workflow that satisfies min_permissions, so only action rules fire."""
+    return WorkflowMeta(
+        name="w", path="w.yml", permissions=Permissions(contents=PermissionLevel.READ), actions_used=list(refs)
+    )
+
+
+def _github(owner: str, repo: str, ref: str) -> ActionRef:
+    """A remote `owner/repo@ref` reference."""
+    return ActionRef(type=ActionType.GITHUB, owner=owner, repo=repo, path="action.yml", ref=ref, source_file="w.yml")
+
+
+def _local(path: str) -> ActionRef:
+    """A first-party `uses: ./…` reference."""
+    return ActionRef(type=ActionType.LOCAL, path=path, source_file="w.yml")
+
+
+def test_denied_actions_match_ignores_case() -> None:
+    """GitHub resolves owner/repo case-insensitively, so `Evil/Action` must not slip past `evil/*`."""
+    validator = PolicyValidator(Policy(denied_actions=["evil/*"]))
+
+    violations = validator.validate({"w.yml": _read_only_workflow(_github("Evil", "Action", "a" * 40))})
+
+    assert [v["rule"] for v in violations] == ["denied_actions"]
+
+
+def test_allowed_actions_pattern_ignores_case() -> None:
+    """A mixed-case allow pattern still admits the lower-case spelling."""
+    validator = PolicyValidator(Policy(allowed_actions=["Actions/*"]))
+
+    assert validator.validate({"w.yml": _read_only_workflow(_github("actions", "checkout", "a" * 40))}) == []
+
+
+@pytest.mark.parametrize(
+    ("path", "key"),
+    [
+        ("./.github/actions/setup", ".github/actions/setup"),
+        ("./.github/actions/setup/", ".github/actions/setup"),
+        ("./.github/actions/setup/action.yml", ".github/actions/setup"),
+        ("./.github/actions/setup/action.yaml", ".github/actions/setup"),
+        ("./action.yml", "."),
+        ("./", "."),
+    ],
+)
+def test_local_action_key_normalises_the_forms_github_accepts(path: str, key: str) -> None:
+    """Every spelling of a local action reference maps to its directory key."""
+    assert local_action_key(path) == key
+
+
+def test_actions_inside_local_composites_are_checked_transitively() -> None:
+    """Wrapping an action in a local composite (even nested, even cyclic) does not hide it."""
+    outer = ActionManifest(
+        name="outer",
+        is_composite=True,
+        actions_used=[_github("evil", "action", "main"), _local("./.github/actions/inner")],
+    )
+    inner = ActionManifest(
+        name="inner",
+        is_composite=True,
+        actions_used=[_github("other", "thing", "v1"), _local("./.github/actions/outer")],
+    )
+    validator = PolicyValidator(Policy(denied_actions=["evil/*"]))
+
+    violations = validator.validate(
+        {"w.yml": _read_only_workflow(_local("./.github/actions/outer/"))},
+        {".github/actions/outer": outer, ".github/actions/inner": inner},
+    )
+
+    assert sorted(v["message"] for v in violations) == sorted(
+        [
+            "Action evil/action is not pinned to SHA: main (via ./.github/actions/outer)",
+            "Action evil/action is denied by policy (via ./.github/actions/outer)",
+            "Action other/thing is not pinned to SHA: v1 (via ./.github/actions/inner)",
+        ]
+    )
+
+
+def test_local_reference_without_parsed_manifest_adds_nothing() -> None:
+    """A local path with no manifest contributes no references (the scan reports unparsed files)."""
+    validator = PolicyValidator(Policy())
+
+    assert validator.validate({"w.yml": _read_only_workflow(_local("./missing"))}, {}) == []
+
+
+def test_docker_actions_must_be_pinned_to_a_digest() -> None:
+    """A docker tag can be repointed; only an @sha256 digest is immutable."""
+    unpinned = ActionRef(type=ActionType.DOCKER, path="docker://node:latest", source_file="w.yml")
+    pinned = ActionRef(type=ActionType.DOCKER, path="docker://node@sha256:" + "b" * 64, source_file="w.yml")
+
+    violations = PolicyValidator(Policy()).validate({"w.yml": _read_only_workflow(unpinned, pinned)})
+
+    assert [v["message"] for v in violations] == ["Docker action docker://node:latest is not pinned to a digest"]

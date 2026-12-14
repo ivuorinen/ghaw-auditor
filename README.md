@@ -121,8 +121,10 @@ ghaw-auditor scan --offline --format-type md
 - `--offline` - Skip API resolution
 - `--concurrency <int>` - API concurrency (default: 4)
 - `--exclude <glob>` - Exclude paths from scanning (repeatable)
-- `--policy-file <file>` - Policy file path (YAML; see Policy Configuration)
-- `--enforce` - Exit 1 when any `error`-severity violation is found
+- `--policy-file <file>` - Policy file path (YAML; see Policy Configuration);
+    without it the default policy applies
+- `--enforce` - Exit 1 when any `error`-severity violation is found, or when
+    any workflow or local action could not be parsed
 - `--diff`, `--baseline <dir>` - Compare against a baseline (see Diff Mode)
 - `--write-baseline` - Save the scan as a baseline
 - `--verbose`, `--quiet`, `--log-json` - Logging levels and format
@@ -157,7 +159,8 @@ ghaw-auditor validate --policy-file policy.yml --enforce
 
 - `--repo <path>` - Repository path (default: `.`)
 - `--policy-file <file>` - Policy file path (YAML; see Policy Configuration)
-- `--enforce` - Exit 1 when any `error`-severity violation is found
+- `--enforce` - Exit 1 when any `error`-severity violation is found, or when
+    any workflow or local action could not be parsed
 - `--verbose` - Verbose output
 
 **Exit codes:**
@@ -214,6 +217,9 @@ The tool generates structured reports in the output directory:
 - Action inventory with inputs
 - Policy violations
 
+Files the scan could not parse are listed on the console; they are not
+checked, and `--enforce` fails when any exist.
+
 ### Example Output
 
 ```text
@@ -255,7 +261,8 @@ min_permissions: true             # Enforce least-privilege
 - `min_permissions` - Flag `write-all` (error) and workflows that declare no
     permissions at all (warning, since the token inherits the repository default)
 - `require_pinned_actions` - Actions must be pinned to a full SHA (40-char
-    SHA-1 or 64-char SHA-256, either case). Applies to reusable workflow calls too
+    SHA-1 or 64-char SHA-256, either case). Applies to reusable workflow calls
+    too. `docker://` actions must be pinned to a digest (`@sha256:<64 hex>`)
 - `forbid_branch_refs` - Forbid branch references (main, master, develop, dev).
     Applies to reusable workflow calls too
 - `allowed_actions` - Whitelist of allowed actions (glob patterns: `*`, `?`, `[seq]`)
@@ -263,10 +270,15 @@ min_permissions: true             # Enforce least-privilege
 - `require_concurrency_on_pr` - PR workflows must set concurrency groups
 
 The four action-level rules — `require_pinned_actions`, `forbid_branch_refs`,
-`allowed_actions` and `denied_actions` — apply to both `owner/repo@ref` actions
-and `owner/repo/.github/workflows/wf.yml@ref` reusable workflow calls.
-`min_permissions` and `require_concurrency_on_pr` are workflow-level rules and
-have no per-action form.
+`allowed_actions` and `denied_actions` — apply to `owner/repo@ref` actions,
+`owner/repo/.github/workflows/wf.yml@ref` reusable workflow calls, and the
+actions run by local composite actions a workflow uses (`uses: ./…`, followed
+transitively; violations name the composite as `(via ./path)`). Allow and deny
+patterns match case-insensitively, because GitHub resolves owner and repository
+names case-insensitively. `min_permissions` and `require_concurrency_on_pr` are
+workflow-level rules and have no per-action form.
+
+Without `--policy-file`, both `validate` and `scan` apply the defaults above.
 
 **Enforcement:**
 
@@ -274,9 +286,9 @@ have no per-action form.
 # Warn on violations
 ghaw-auditor validate --policy-file policy.yml
 
-# Fail CI on violations
+# Fail CI on violations, or on any workflow or local action that cannot be parsed
 ghaw-auditor validate --policy-file policy.yml --enforce
-# Exit code: 0 (pass), 1 (violations), 2 (error)
+# Exit code: 0 (pass), 1 (violations or unverifiable files), 2 (error)
 ```
 
 ## Extracted Metadata

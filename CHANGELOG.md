@@ -48,8 +48,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `action.yml` files as belonging to the audited repository.
 - **A job without `runs-on` is no longer recorded as `ubuntu-latest`**, and an
     action manifest with a null `runs:` block no longer raises `AttributeError`.
+- **Unparseable files fail enforcement.** A workflow or local action that could
+    not be parsed was logged and skipped, so `--enforce` judged only the files
+    that parsed and exited 0. Such files are now listed, `--enforce` exits 1, and
+    `validate` no longer prints "No policy violations found" while any exist.
+- **Actions inside local composite actions are checked.** The action-level rules
+    follow `uses: ./…` into composite actions, transitively; wrapping a denied or
+    unpinned action in one bypassed every rule.
+- **Allow/deny patterns match case-insensitively**, as GitHub resolves owner and
+    repository names; `Evil/Action` slipped past `evil/*`.
+- **`scan --enforce` without `--policy-file` enforces the default policy**, as
+    `validate` does; it validated nothing and always exited 0.
 - **Manifest parsing is thread-safe.** Resolver threads shared one ruamel `YAML`
     instance; concurrent parses failed or returned another manifest's inputs.
+- **`require_pinned_actions` covers `docker://` actions**, which must carry an
+    `@sha256:` digest.
 - **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
     (capped at 60 s) and reported as rate limits rather than token-permission
     errors.
@@ -88,6 +101,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `tenacity>=9.2.0`; dev extras `pytest>=9.2.0`, `mypy>=2.4.0`,
     `ruff>=0.17.0`. Typer 0.29 validates parameters through Pydantic and prints
     typed metavars in `--help` (`<path>`, `<bool>`, `<list[str]>`).
+- **Breaking:** without `--policy-file`, `scan` applies the default policy (its
+    report now lists violations), and `--enforce` fails on any file that could
+    not be parsed.
 - **Breaking:** `GitHubClient` no longer accepts `base_url`; file content always
     came from raw.githubusercontent.com, so a custom API host would have sent its
     token to github.com.

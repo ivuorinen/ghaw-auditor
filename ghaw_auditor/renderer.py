@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, TextIO
 
-from ghaw_auditor.models import ActionManifest, ActionRef, ActionType, JobMeta, WorkflowMeta
+from ghaw_auditor.models import ActionManifest, ActionRef, ActionType, JobMeta, Violation, WorkflowMeta
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,7 @@ class Renderer:
         return None
 
     def render_json(
-        self, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest], violations: list[dict[str, Any]]
+        self, workflows: dict[str, WorkflowMeta], actions: dict[str, ActionManifest], violations: list[Violation]
     ) -> None:
         """Render JSON reports."""
         # Write workflows
@@ -80,7 +80,7 @@ class Renderer:
         f: TextIO,
         workflows: dict[str, WorkflowMeta],
         actions: dict[str, ActionManifest],
-        violations: list[dict[str, Any]],
+        violations: list[Violation],
     ) -> None:
         """Write summary section to markdown file."""
         f.write("## Summary\n\n")
@@ -248,14 +248,14 @@ class Renderer:
             self._write_workflows_using_action(f, key, workflows)
             self._write_action_inputs(f, action)
 
-    def _write_violations(self, f: TextIO, violations: list[dict[str, Any]]) -> None:
+    def _write_violations(self, f: TextIO, violations: list[Violation]) -> None:
         """Write violations section to markdown file."""
         if not violations:
             return
 
         f.write("\n## Policy Violations\n\n")
         for violation in violations:
-            severity = violation.get("severity", "warning").upper()
+            severity = violation["severity"].upper()
             f.write(f"### [{severity}] {violation['rule']}\n\n")
             f.write(f"**Workflow:** `{violation['workflow']}`\n\n")
             f.write(f"{violation['message']}\n\n")
@@ -264,7 +264,7 @@ class Renderer:
         self,
         workflows: dict[str, WorkflowMeta],
         actions: dict[str, ActionManifest],
-        violations: list[dict[str, Any]],
+        violations: list[Violation],
         analysis: dict[str, Any],
     ) -> None:
         """Render Markdown report."""
