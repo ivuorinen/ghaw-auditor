@@ -48,6 +48,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `action.yml` files as belonging to the audited repository.
 - **A job without `runs-on` is no longer recorded as `ubuntu-latest`**, and an
     action manifest with a null `runs:` block no longer raises `AttributeError`.
+- **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
+    (capped at 60 s) and reported as rate limits rather than token-permission
+    errors.
 - **The disk cache never deserializes stored data.** diskcache unpickled cached
     rows (CVE-2025-69872, no fixed release); the cache is now a sqlite3 table of
     strings in an owner-only directory.
@@ -83,6 +86,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `tenacity>=9.2.0`; dev extras `pytest>=9.2.0`, `mypy>=2.4.0`,
     `ruff>=0.17.0`. Typer 0.29 validates parameters through Pydantic and prints
     typed metavars in `--help` (`<path>`, `<bool>`, `<list[str]>`).
+- **Breaking:** `GitHubClient` no longer accepts `base_url`; file content always
+    came from raw.githubusercontent.com, so a custom API host would have sent its
+    token to github.com.
 - README installs from this repository (`uvx --from
     git+https://github.com/ivuorinen/ghaw-auditor`): `ghaw-auditor` is not
     published on PyPI, so the bare name resolved to whoever registers it.

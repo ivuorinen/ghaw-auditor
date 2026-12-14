@@ -1,11 +1,20 @@
 """Tests for GitHub client module."""
 
+import time
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock, patch
 
 import httpx
 import pytest
 
-from ghaw_auditor.github_client import GitHubClient, should_retry_http_error
+from ghaw_auditor.github_client import (
+    MAX_RATE_LIMIT_WAIT,
+    GitHubClient,
+    is_rate_limited,
+    should_retry_http_error,
+    wait_for_retry,
+)
 
 
 def test_github_client_initialization_no_token() -> None:
@@ -26,15 +35,6 @@ def test_github_client_initialization_with_token() -> None:
 
     assert "Authorization" in client.headers
     assert client.headers["Authorization"] == "Bearer ghp_test123"
-
-    client.close()
-
-
-def test_github_client_custom_base_url() -> None:
-    """Test GitHub client with custom base URL."""
-    client = GitHubClient(base_url="https://github.enterprise.com/api/v3")
-
-    assert client.base_url == "https://github.enterprise.com/api/v3"
 
     client.close()
 
@@ -282,6 +282,7 @@ def test_should_retry_http_error_403() -> None:
     """Test that 403 errors should not be retried."""
     mock_response = Mock()
     mock_response.status_code = 403
+    mock_response.headers = {}
     error = httpx.HTTPStatusError("Forbidden", request=Mock(), response=mock_response)
     assert should_retry_http_error(error) is False
 
@@ -316,6 +317,7 @@ def test_github_client_logs_403_error(mock_client_class: Mock, caplog: pytest.Lo
     mock_http_client = Mock()
     mock_response = Mock()
     mock_response.status_code = 403
+    mock_response.headers = {}
     mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
         "Forbidden", request=Mock(), response=mock_response
     )
@@ -384,6 +386,7 @@ def test_github_client_logs_403_error_get_file_content(
     mock_http_client = Mock()
     mock_response = Mock()
     mock_response.status_code = 403
+    mock_response.headers = {}
     mock_response.raise_for_status.side_effect = httpx.HTTPStatusError(
         "Forbidden", request=Mock(), response=mock_response
     )
@@ -396,3 +399,60 @@ def test_github_client_logs_403_error_get_file_content(
             client.get_file_content("actions", "checkout", "action.yml", "abc123")
 
     assert "Access denied (check token permissions)" in caplog.text
+
+
+def _status_error(status: int, headers: dict[str, str] | None = None) -> httpx.HTTPStatusError:
+    """A real HTTPStatusError carrying a real Response."""
+    request = httpx.Request("GET", "https://api.github.com/x")
+    response = httpx.Response(status, headers=headers or {}, request=request)
+    return httpx.HTTPStatusError("error", request=request, response=response)
+
+
+def _retry_state(error: BaseException | None, attempt: int = 1) -> Any:
+    """Minimal RetryCallState stand-in exposing what wait_for_retry reads."""
+    outcome = None if error is None else SimpleNamespace(exception=lambda: error)
+    return SimpleNamespace(outcome=outcome, attempt_number=attempt)
+
+
+def test_rate_limited_403_is_retried_and_plain_403_is_not() -> None:
+    """GitHub's primary-limit 403 is retryable; an access-denied 403 is not."""
+    assert should_retry_http_error(_status_error(403, {"x-ratelimit-remaining": "0"})) is True
+    assert should_retry_http_error(_status_error(403, {"retry-after": "5"})) is True
+    assert should_retry_http_error(_status_error(403)) is False
+    assert is_rate_limited(_status_error(404, {"retry-after": "5"}).response) is False
+
+
+def test_wait_for_retry_honours_rate_limit_headers() -> None:
+    """retry-after and x-ratelimit-reset decide the wait, capped; bad values fall back."""
+    assert wait_for_retry(_retry_state(_status_error(429, {"retry-after": "7"}))) == 7.0
+    assert wait_for_retry(_retry_state(_status_error(429, {"retry-after": "3600"}))) == MAX_RATE_LIMIT_WAIT
+    reset = str(time.time() + 10)
+    assert (
+        0
+        < wait_for_retry(_retry_state(_status_error(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset})))
+        <= 10
+    )
+    assert wait_for_retry(_retry_state(_status_error(403, {"x-ratelimit-remaining": "0"}))) == 2.0
+    assert wait_for_retry(_retry_state(_status_error(429, {"retry-after": "soon"}))) == 2.0
+    assert wait_for_retry(_retry_state(_status_error(503))) == 2.0
+    assert wait_for_retry(_retry_state(None)) == 2.0
+
+
+@patch("httpx.Client")
+def test_rate_limited_403_is_logged_as_rate_limit(mock_client_class: Mock, caplog: pytest.LogCaptureFixture) -> None:
+    """A rate-limited 403 is reported as a rate limit with a token hint, not as access denied."""
+    error = _status_error(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(time.time())})
+    mock_client = Mock()
+    mock_client.get.return_value = Mock(raise_for_status=Mock(side_effect=error))
+    mock_client_class.return_value = mock_client
+
+    client = GitHubClient()
+    with pytest.raises(httpx.HTTPStatusError):
+        client.get_ref_sha("owner", "repo", "v1")
+    with pytest.raises(httpx.HTTPStatusError):
+        client.get_file_content("owner", "repo", "action.yml", "v1")
+
+    assert "GitHub API rate limit exceeded (unauthenticated: set GITHUB_TOKEN): owner/repo@v1" in caplog.text
+    assert "GitHub API rate limit exceeded (unauthenticated: set GITHUB_TOKEN): owner/repo/action.yml" in caplog.text
+    assert "Access denied" not in caplog.text
+    assert GitHubClient(token="t")._rate_limit_message("x") == "GitHub API rate limit exceeded: x"
