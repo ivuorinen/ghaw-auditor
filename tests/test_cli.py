@@ -1,12 +1,16 @@
 """Integration tests for CLI commands."""
 
+import json
+import logging
 import re
+import sys
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import pytest
 from typer.testing import CliRunner
 
-from ghaw_auditor.cli import app
+from ghaw_auditor.cli import _JsonFormatter, app, setup_logging
 
 runner = CliRunner()
 
@@ -946,3 +950,47 @@ def test_validate_enforce_reports_violations_in_workflow_with_service_port_mappi
 
     assert result.exit_code == 1
     assert "Action evil/action is not pinned to SHA: main" in _flat(result.output)
+
+
+def test_log_json_emits_one_json_object_per_record(capfd: pytest.CaptureFixture[str]) -> None:
+    """--log-json writes parseable JSON lines with level, logger and message to stderr."""
+    setup_logging(log_json=True)
+    logging.getLogger("ghaw_auditor.test").info("hello %s", "world")
+
+    lines = [line for line in capfd.readouterr().err.splitlines() if line.strip()]
+
+    record = json.loads(lines[-1])
+    assert {"level": "INFO", "message": "hello world", "logger": "ghaw_auditor.test"}.items() <= record.items()
+
+
+def test_json_formatter_includes_traceback() -> None:
+    """An exception logged under --log-json keeps its traceback in the JSON object."""
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        record = logging.LogRecord("x", logging.ERROR, __file__, 1, "failed", None, sys.exc_info())
+
+    entry = json.loads(_JsonFormatter().format(record))
+
+    assert entry["message"] == "failed"
+    assert "ValueError: boom" in entry["exc_info"]
+
+
+def test_untrusted_strings_are_printed_literally(tmp_path: Path) -> None:
+    """Rich markup in a ref neither crashes the command nor restyles its output."""
+    repo = _write_repo(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": _READ_ONLY + "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+            "      - uses: evil/action@main[/x]\n      - uses: evil/other@main[conceal]hidden\n"
+        },
+    )
+
+    validate_result = runner.invoke(app, ["validate", "--repo", str(repo)])
+    inventory_result = runner.invoke(app, ["inventory", "--repo", str(repo)])
+
+    assert validate_result.exit_code == 0
+    assert inventory_result.exit_code == 0
+    assert "main[/x]" in _flat(validate_result.output)
+    assert "main[conceal]hidden" in _flat(validate_result.output)
+    assert "evil/action@main[/x]" in _flat(inventory_result.output)

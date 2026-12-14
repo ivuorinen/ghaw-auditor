@@ -71,9 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `secrets['NAME']`, workflow-level `env`, and `toJSON(secrets)` (listed as `*`).
 - **`require_pinned_actions` covers `docker://` actions**, which must carry an
     `@sha256:` digest.
+- **`--log-json` emits JSON**, one object per record; it printed plain text.
 - **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
     (capped at 60 s) and reported as rate limits rather than token-permission
     errors.
+- **Strings from the scanned repository are escaped** before Rich renders them;
+    a `[/x]` in a ref crashed `validate` and `inventory`.
+- **Log records go to stderr**, so `inventory > file` holds only the inventory.
 - **The disk cache never deserializes stored data.** diskcache unpickled cached
     rows (CVE-2025-69872, no fixed release); the cache is now a sqlite3 table of
     strings in an owner-only directory.

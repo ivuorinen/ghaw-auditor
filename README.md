@@ -127,7 +127,8 @@ ghaw-auditor scan --offline --format-type md
     any workflow or local action could not be parsed
 - `--diff`, `--baseline <dir>` - Compare against a baseline (see Diff Mode)
 - `--write-baseline` - Save the scan as a baseline
-- `--verbose`, `--quiet`, `--log-json` - Logging levels and format
+- `--verbose`, `--quiet`, `--log-json` - Logging levels and format; log
+    records go to stderr (`--log-json`: one JSON object per line)
 
 ### `inventory` - List Actions
 

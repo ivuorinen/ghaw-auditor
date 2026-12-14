@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
+from typing import Any
 
 import typer
 from pydantic import ValidationError
@@ -27,11 +29,39 @@ app = typer.Typer(
     name="ghaw-auditor",
     help="GitHub Actions & Workflows Auditor - analyze and audit GitHub Actions ecosystem",
 )
+# Results go to stdout; diagnostics (log records) go to stderr, so redirecting a
+# command's output (`inventory > file`) captures only the result.
 console = Console()
+log_console = Console(stderr=True)
+
+# Every value interpolated into console markup that comes from the scanned
+# repository (paths, refs, keys, messages) goes through rich.markup.escape: a
+# `[/x]` in a ref raised MarkupError and `[conceal]` hid output.
+
+
+class _JsonFormatter(logging.Formatter):
+    """One JSON object per record, so CI log collectors can parse `--log-json` output."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        """Serialise the record's time, level, logger, message and any traceback."""
+        entry: dict[str, Any] = {
+            "ts": self.formatTime(record),
+            "level": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            entry["exc_info"] = self.formatException(record.exc_info)
+        return json.dumps(entry)
 
 
 def setup_logging(verbose: bool = False, quiet: bool = False, log_json: bool = False) -> None:
-    """Configure logging."""
+    """Configure logging on stderr.
+
+    ``force=True`` replaces any handler a previous call installed, so the
+    requested format always takes effect (basicConfig is otherwise a no-op
+    after the first call in a process).
+    """
     if quiet:
         level = logging.ERROR
     elif verbose:
@@ -40,11 +70,11 @@ def setup_logging(verbose: bool = False, quiet: bool = False, log_json: bool = F
         level = logging.INFO
 
     if log_json:
-        logging.basicConfig(level=level, format="%(message)s")
+        handler: logging.Handler = logging.StreamHandler()
+        handler.setFormatter(_JsonFormatter())
     else:
-        logging.basicConfig(
-            level=level, format="%(message)s", handlers=[RichHandler(console=console, rich_tracebacks=True)]
-        )
+        handler = RichHandler(console=log_console, rich_tracebacks=True)
+    logging.basicConfig(level=level, format="%(message)s", handlers=[handler], force=True)
 
 
 def _load_policy(policy_file: Path | None) -> Policy | None:
@@ -107,11 +137,11 @@ def _handle_diff_mode(
         diff_dir = output / "diff"
         diff_dir.mkdir(exist_ok=True)
         diff_service.differ.render_diff_markdown(workflow_diffs, action_diffs, diff_dir / "report.diff.md")
-        console.print(f"[green]Diff report written to {diff_dir / 'report.diff.md'}[/green]")
+        console.print(f"[green]Diff report written to {escape(str(diff_dir / 'report.diff.md'))}[/green]")
     except FileNotFoundError as e:
         # An explicitly requested diff that cannot run is a failure. Logging and
         # continuing would report success for a comparison that never happened.
-        console.print(f"[red]Baseline not found: {e}[/red]")
+        console.print(f"[red]Baseline not found: {escape(str(e))}[/red]")
         raise typer.Exit(1) from e
 
 
@@ -119,7 +149,7 @@ def _write_baseline(result: ScanResult, baseline_path: Path, commit_sha: str | N
     """Write baseline snapshot."""
     differ = Differ(baseline_path)
     differ.save_baseline(result.workflows, result.actions, commit_sha)
-    console.print(f"[green]Baseline saved to {baseline_path}[/green]")
+    console.print(f"[green]Baseline saved to {escape(str(baseline_path))}[/green]")
 
 
 def _report_parse_errors(parse_errors: dict[str, str]) -> None:
@@ -227,7 +257,7 @@ def scan(
         if enforce:
             _enforce_policy(result.violations, result.parse_errors)
 
-        console.print(f"[green]✓ Audit complete! Reports in {output}[/green]")
+        console.print(f"[green]✓ Audit complete! Reports in {escape(str(output))}[/green]")
 
     except typer.Exit:
         # Deliberate exits (bad repo path, policy enforcement, missing baseline)
@@ -271,7 +301,7 @@ def inventory(
 
     console.print(f"\n[cyan]Unique Actions: {len(unique_actions)}[/cyan]\n")
     for key, _action in sorted(unique_actions.items()):
-        console.print(f"  • {key}")
+        console.print(f"  • {escape(key)}")
 
 
 @app.command()
@@ -298,7 +328,7 @@ def validate(
         for v in violations:
             severity = v["severity"].upper()
             color = "red" if severity == "ERROR" else "yellow"
-            console.print(f"[{color}]{severity}[/{color}] {v['workflow']}: {v['message']}")
+            console.print(f"[{color}]{severity}[/{color}] {escape(v['workflow'])}: {escape(v['message'])}")
     _report_parse_errors(result.parse_errors)
 
     if enforce:
