@@ -117,6 +117,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `report.md` (markdownlint MD009, MD012): a workflow without triggers shows
     `none`, a blank input description "No description", a blank action
     description is skipped, and a blank workflow name is linked by its path.
+- No two sibling headings in `report.md` share their text (markdownlint
+    MD024): workflow and action headings name the path or key, which replaces
+    the separate **Path:** and **Key:** lines, and policy violations are list
+    items instead of one heading each.
 - A repository path reached through a symlink no longer makes every workflow
     fail to parse.
 

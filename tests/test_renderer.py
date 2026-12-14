@@ -961,8 +961,8 @@ def test_copied_text_cannot_change_the_report_structure(tmp_path: Path) -> None:
     Renderer(tmp_path).render_markdown({"ci.yml": workflow}, {"x/y@v1": action}, [], {}, unresolved)
 
     report = (tmp_path / "report.md").read_text()
-    assert '### <a id="workflow-ci-yml"></a>CI \\*v2\\*\n' in report
-    assert '### <a id="action-x-y-v1"></a>Check \\<out\\>\n' in report
+    assert '### <a id="workflow-ci-yml"></a>CI \\*v2\\* (`ci.yml`)\n' in report
+    assert '### <a id="action-x-y-v1"></a>Check \\<out\\> (`x/y@v1`)\n' in report
     assert "\n\\# Title \\- item See https\\:\\/\\/example\\.com\n" in report
     assert "- `token` (optional): Line one\\. Line two\n" in report
     assert "- `a/b@v1`: 404 at https\\:\\/\\/api\\.github\\.com\\/x" in report
@@ -994,3 +994,32 @@ def test_blank_values_leave_no_trailing_space_or_extra_blank_line(tmp_path: Path
     assert "- [`w.yml`](#workflow-w-yml) (`w.yml`)\n" in report
     assert "\n\n\n" not in report
     assert not any(line.endswith(" ") for line in report.splitlines())
+
+
+def test_sibling_headings_are_unique(tmp_path: Path) -> None:
+    """No two headings under one parent share their text (markdownlint MD024).
+
+    Two workflows of one name, two refs of one action, and one rule broken
+    twice in one workflow each gave sibling headings the same text.
+    """
+    from ghaw_auditor.models import ActionRef, ActionType
+
+    v3 = ActionRef(type=ActionType.GITHUB, owner="actions", repo="checkout", ref="v3", source_file="a.yml")
+    v4 = ActionRef(type=ActionType.GITHUB, owner="actions", repo="checkout", ref="v4", source_file="a.yml")
+    workflows = {
+        "a.yml": WorkflowMeta(name="CI", path="a.yml", actions_used=[v3, v4]),
+        "b.yml": WorkflowMeta(name="CI", path="b.yml"),
+    }
+    actions = {v3.canonical_key(): ActionManifest(name="Checkout"), v4.canonical_key(): ActionManifest(name="Checkout")}
+    violations: list[Violation] = [
+        {"workflow": "a.yml", "rule": "require_pinned_actions", "severity": "error", "message": f"{ref} is not pinned"}
+        for ref in ("v3", "v4")
+    ]
+
+    Renderer(tmp_path).render_markdown(workflows, actions, violations, {})
+
+    report = (tmp_path / "report.md").read_text()
+    headings = [line for line in report.splitlines() if line.startswith("### ")]
+    assert len(headings) == len(set(headings)) == 4
+    assert "- **ERROR** `require_pinned_actions` in `a.yml`: v3 is not pinned\n" in report
+    assert "- **ERROR** `require_pinned_actions` in `a.yml`: v4 is not pinned\n" in report

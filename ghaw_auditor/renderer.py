@@ -246,13 +246,14 @@ class Renderer:
         """Write workflows section to markdown file.
 
         A workflow without triggers shows ``none``: the empty list left a
-        trailing space after the label (markdownlint MD009).
+        trailing space after the label (markdownlint MD009). The heading names
+        the path as well as the workflow: two workflows may share a name, and
+        sibling headings must differ (MD024).
         """
         f.write("## Workflows\n\n")
         for path, workflow in sorted(workflows.items()):
             triggers = ", ".join(code(t) for t in workflow.triggers) or "none"
-            f.write(f'### <a id="{workflow_anchors[path]}"></a>{text(workflow.name)}\n\n')
-            f.write(f"**Path:** {code(path)}\n\n")
+            f.write(f'### <a id="{workflow_anchors[path]}"></a>{text(workflow.name)} ({code(path)})\n\n')
             f.write(f"**Triggers:** {triggers}\n\n")
             f.write(f"**Jobs:** {len(workflow.jobs)}\n\n")
 
@@ -268,10 +269,11 @@ class Renderer:
         """Write action header with key and repository info.
 
         A description that is only whitespace is skipped: it escaped to an empty
-        paragraph, which left two blank lines in a row (markdownlint MD012).
+        paragraph, which left two blank lines in a row (markdownlint MD012). The
+        heading names the key as well as the action: two refs of one action, or
+        two actions of one name, would give sibling headings the same text (MD024).
         """
-        f.write(f'### <a id="{anchor}"></a>{text(action.name)}\n\n')
-        f.write(f"**Key:** {code(key)}\n\n")
+        f.write(f'### <a id="{anchor}"></a>{text(action.name)} ({code(key)})\n\n')
 
         if key in action_ref_map:
             ref = action_ref_map[key]
@@ -351,16 +353,21 @@ class Renderer:
             self._write_action_inputs(f, action)
 
     def _write_violations(self, f: TextIO, violations: list[Violation]) -> None:
-        """Write violations section to markdown file."""
+        """Write violations section to markdown file.
+
+        Each violation is a list item, not a heading: a rule broken twice in one
+        workflow, the usual case for unpinned actions, gave two sibling headings
+        with the same text (markdownlint MD024).
+        """
         if not violations:
             return
 
         f.write("## Policy Violations\n\n")
         for violation in violations:
             severity = violation["severity"].upper()
-            f.write(f"### [{severity}] {violation['rule']}\n\n")
-            f.write(f"**Workflow:** {code(violation['workflow'])}\n\n")
-            f.write(f"{text(violation['message'])}\n\n")
+            rule, workflow, message = code(violation["rule"]), code(violation["workflow"]), text(violation["message"])
+            f.write(f"- **{severity}** {rule} in {workflow}: {message}\n")
+        f.write("\n")
 
     def _write_unresolved(self, f: TextIO, unresolved: dict[str, str]) -> None:
         """List actions the scan could not resolve, with the reason for each."""
