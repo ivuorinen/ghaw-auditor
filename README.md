@@ -125,7 +125,7 @@ ghaw-auditor scan --offline --format-type md
 - `--policy-file <file>` - Policy file path (YAML; see Policy Configuration);
     without it the default policy applies
 - `--enforce` - Exit 1 when any `error`-severity violation is found, or when
-    any workflow or local action could not be parsed
+    any workflow or local action could not be parsed or verified
 - `--diff`, `--baseline <dir>` - Compare against a baseline (see Diff Mode);
     `--diff` requires `--baseline`
 - `--write-baseline` - Save the scan as a baseline
@@ -165,7 +165,7 @@ ghaw-auditor validate --policy-file policy.yml --enforce
 - `--repo <path>` - Repository path (default: `.`)
 - `--policy-file <file>` - Policy file path (YAML; see Policy Configuration)
 - `--enforce` - Exit 1 when any `error`-severity violation is found, or when
-    any workflow or local action could not be parsed
+    any workflow or local action could not be parsed or verified
 - `--exclude <glob>` - Exclude paths from scanning (repeatable)
 - `--verbose` - Verbose output
 
@@ -287,9 +287,12 @@ The four action-level rules — `require_pinned_actions`, `forbid_branch_refs`,
 `allowed_actions` and `denied_actions` — apply to `owner/repo@ref` actions,
 `owner/repo/.github/workflows/wf.yml@ref` reusable workflow calls, and the
 actions run by local composite actions a workflow uses (`uses: ./…`, followed
-transitively; violations name the composite as `(via ./path)`). Allow and deny
-patterns match case-insensitively, because GitHub resolves owner and repository
-names case-insensitively. `min_permissions` and `require_concurrency_on_pr` are
+transitively; violations name the composite as `(via ./path)`). A `uses: ./…`
+with no `action.yml` or `action.yaml` in the checkout cannot be followed, so it
+counts as unverified. That includes an action an earlier step writes, or checks
+out from another repository, at run time. Allow and deny patterns match
+case-insensitively, because GitHub resolves owner and repository names
+case-insensitively. `min_permissions` and `require_concurrency_on_pr` are
 workflow-level rules and have no per-action form.
 
 Without `--policy-file`, both `validate` and `scan` apply the built-in defaults:
@@ -303,7 +306,7 @@ Without `--policy-file`, both `validate` and `scan` apply the built-in defaults:
 # Warn on violations
 ghaw-auditor validate --policy-file policy.yml
 
-# Fail CI on violations, or on any workflow or local action that cannot be parsed
+# Fail CI on violations, or on any workflow or local action that cannot be parsed or verified
 ghaw-auditor validate --policy-file policy.yml --enforce
 # Exit code: 0 (pass), 1 (violations or unverifiable files), 2 (error)
 ```

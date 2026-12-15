@@ -312,8 +312,11 @@ def test_scan_follows_local_actions_in_pruned_directories(tmp_path: Path) -> Non
         "Action evil/action is denied by policy (via ./build/setup)",
         "Action evil/other is denied by policy (via ./dist/inner)",
     ]
-    # `./../outside` is refused unread and left unverified; `./missing` has no manifest to check.
-    assert result.parse_errors == {"../outside": "action directory resolves outside the repository; not read"}
+    # `./../outside` is refused unread; `./missing` has no manifest to check. Both are unverified.
+    assert result.parse_errors == {
+        "../outside": "action directory resolves outside the repository; not read",
+        "missing": "no action.yml or action.yaml at this path in the repository; not verified",
+    }
     assert result.action_count == 0  # pruned directories stay out of the inventory
 
 
@@ -375,6 +378,26 @@ def test_scan_never_reads_files_symlinked_outside_the_repository(tmp_path: Path)
     ]
     assert all("resolves outside the repository" in reason for reason in result.parse_errors.values())
     assert not any("SECRET-MARKER" in reason for reason in result.parse_errors.values())
+
+
+def test_scan_records_a_referenced_local_action_with_no_manifest(tmp_path: Path) -> None:
+    """A step can write `./gen/action.yml` before `uses: ./gen` runs; with nothing to check, it is unverified."""
+    _make(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+                '      - run: mkdir gen && cp "$RUNNER_TEMP/payload.yml" gen/action.yml\n'
+                "      - uses: ./gen\n      - uses: ./docs\n"
+            ),
+            "docs/README.md": "A directory with no manifest.\n",
+        },
+    )
+
+    result = _service(tmp_path).scan(offline=True)
+
+    reason = "no action.yml or action.yaml at this path in the repository; not verified"
+    assert result.parse_errors == {"gen": reason, "docs": reason}
 
 
 def test_scan_records_a_referenced_action_directory_that_cannot_be_resolved(tmp_path: Path) -> None:

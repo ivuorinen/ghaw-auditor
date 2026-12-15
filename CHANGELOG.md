@@ -73,7 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     of GitHub's own workflow parser, is listed as unparsed.
 - **Actions inside local composite actions are checked.** The action-level rules
     follow `uses: ./…` into composite actions, transitively; wrapping a denied or
-    unpinned action in one bypassed every rule.
+    unpinned action in one bypassed every rule. A `uses: ./…` with no manifest
+    in the checkout is recorded as unverified: a step can write one at run time,
+    and skipping the reference left whatever it runs unchecked.
 - **Allow/deny patterns match case-insensitively**, as GitHub resolves owner and
     repository names; `Evil/Action` slipped past `evil/*`.
 - **`scan --enforce` without `--policy-file` enforces the default policy**, as

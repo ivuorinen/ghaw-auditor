@@ -150,8 +150,8 @@ class AuditService:
         not follow that composite, so a denied action inside it passed
         ``--enforce``. References are followed transitively and stored under the
         key the reference names; a path that resolves outside the repository is
-        never read and is recorded as unverified. A referenced directory inside
-        the repository with no manifest stays unchecked.
+        never read and is recorded as unverified, and so is a referenced
+        directory with no manifest in the checkout.
 
         Every reached composite is expanded, discovered or not: discovery found
         `.github/actions/outer`, but its `./build/inner` was never queued while
@@ -192,6 +192,11 @@ class AuditService:
         missing directory. Before 3.13 the error escaped `scan` and the run
         exited 2 without writing any report. A path that does not exist is
         resolved non-strictly, because only where it points matters.
+
+        A directory with no `action.yml` or `action.yaml` in the checkout is
+        recorded as unverified too. The runner reads the manifest when the step
+        runs, so an earlier step can write one (or check out another repository
+        there), and skipping the reference left whatever it runs unchecked.
         """
         repo = self.scanner.repo_path
         path = repo / key
@@ -209,6 +214,7 @@ class AuditService:
         if not action_file.is_file():
             action_file = directory / "action.yaml"
         if not action_file.is_file():
+            parse_errors[key] = "no action.yml or action.yaml at this path in the repository; not verified"
             return None
         return self._parse_local_action(action_file, parse_errors)
 
