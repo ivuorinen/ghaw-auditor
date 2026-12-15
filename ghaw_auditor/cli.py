@@ -107,25 +107,30 @@ def _read_git_head(repo: Path) -> str | None:
     running git: git honours repository-local config, so running it inside a
     repository under audit would let that repository execute commands. Handles
     a normal checkout and a detached HEAD; a `.git` file (worktree, submodule)
-    returns None.
+    returns None. So does metadata that cannot be read or is not UTF-8: the SHA
+    is optional, and a `UnicodeDecodeError` from a stray byte used to escape
+    and stop `scan --write-baseline` with exit 2 before the baseline was written.
     """
     git_dir = repo / ".git"
     head = git_dir / "HEAD"
     if not head.is_file():
         return None
-    value = head.read_text(encoding="utf-8").strip()
-    if not value.startswith("ref:"):
-        return value or None
-    ref = value.split(":", 1)[1].strip()
-    ref_file = git_dir / ref
-    if ref_file.is_file():
-        return ref_file.read_text(encoding="utf-8").strip() or None
-    packed = git_dir / "packed-refs"
-    if packed.is_file():
-        for line in packed.read_text(encoding="utf-8").splitlines():
-            sha, _, name = line.partition(" ")
-            if name == ref:
-                return sha
+    try:
+        value = head.read_text(encoding="utf-8").strip()
+        if not value.startswith("ref:"):
+            return value or None
+        ref = value.split(":", 1)[1].strip()
+        ref_file = git_dir / ref
+        if ref_file.is_file():
+            return ref_file.read_text(encoding="utf-8").strip() or None
+        packed = git_dir / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                sha, _, name = line.partition(" ")
+                if name == ref:
+                    return sha
+    except (OSError, UnicodeError):
+        return None
     return None
 
 

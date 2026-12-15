@@ -1039,6 +1039,22 @@ def test_read_git_head_reads_refs_without_running_git(tmp_path: Path) -> None:
     assert _read_git_head(tmp_path) == "e" * 40  # detached HEAD
 
 
+@pytest.mark.parametrize("unreadable", ["HEAD", "refs/heads/main", "packed-refs"])
+def test_read_git_head_returns_none_for_metadata_that_is_not_utf8(tmp_path: Path, unreadable: str) -> None:
+    """A stray non-UTF-8 byte in any of the three files means no SHA, not an exception."""
+    from ghaw_auditor.cli import _read_git_head
+
+    git = tmp_path / ".git"
+    git.mkdir()
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    if unreadable != "packed-refs":
+        (git / "refs" / "heads").mkdir(parents=True)
+        (git / "refs" / "heads" / "main").write_text("c" * 40 + "\n")
+    (git / unreadable).write_bytes(b"\xff\xfe not utf-8\n")
+
+    assert _read_git_head(tmp_path) is None
+
+
 def test_write_baseline_records_commit_sha(tmp_path: Path) -> None:
     """--write-baseline stores the checked-out commit in meta.json."""
     repo = _write_repo(tmp_path / "repo", {".github/workflows/ci.yml": _READ_ONLY + "jobs: {}\n"})
