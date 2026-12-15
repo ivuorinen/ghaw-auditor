@@ -896,6 +896,23 @@ def test_parse_workflow_rejects_non_mapping_document(tmp_path: Path) -> None:
         Parser(tmp_path).parse_workflow(workflow_file)
 
 
+def test_plain_dates_load_as_the_strings_github_reads(tmp_path: Path) -> None:
+    """GitHub has no timestamp type; a date in a string field failed the whole workflow."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(
+        "name: 2024-01-01\non: push\nenv:\n  RELEASE: 2024-01-02\n"
+        "jobs:\n  j:\n    runs-on: 2024-01-03\n    env:\n      AT: 2024-01-04T10:00:00Z\n"
+        "    steps:\n      - run: echo\n"
+    )
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert workflow.name == "2024-01-01"
+    assert workflow.env == {"RELEASE": "2024-01-02"}
+    assert workflow.jobs["j"].runs_on == "2024-01-03"
+    assert workflow.jobs["j"].env_vars == {"AT": "2024-01-04T10:00:00Z"}
+
+
 def test_composite_action_records_step_references() -> None:
     """A composite action's step `uses:` are recorded so policy can follow them."""
     manifest = Parser(Path.cwd()).parse_action_content(

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.constructor import SafeConstructor
 
 from ghaw_auditor.models import (
     ActionInput,
@@ -73,6 +74,21 @@ def _expressions(text: str) -> Iterator[str]:
         start = text.find("${{", end + 2)
 
 
+class _GitHubConstructor(SafeConstructor):
+    """Build YAML values the way GitHub's workflow parser reads them.
+
+    GitHub's reader (``YamlObjectReader`` in actions/runner) knows the YAML 1.2
+    core types only: null, boolean, number and string scalars. ruamel's safe
+    constructor also builds YAML 1.1 types, so a plain `2024-01-01` loaded as a
+    ``date`` and failed every string field: a workflow with
+    `env: {RELEASE: 2024-01-01}` was reported as unparseable and never checked,
+    though GitHub reads the value as the string it is.
+    """
+
+
+_GitHubConstructor.add_constructor("tag:yaml.org,2002:timestamp", SafeConstructor.construct_yaml_str)
+
+
 class Parser:
     """Parse workflow and action YAML files."""
 
@@ -92,8 +108,11 @@ class Parser:
         ruamel's ``YAML`` instance keeps reader/scanner/parser state while
         loading, and the resolver calls this parser from worker threads; a shared
         instance made concurrent parses fail or return another document's data.
+        Values are built by :class:`_GitHubConstructor`.
         """
-        return YAML(typ="safe").load(content)
+        yaml = YAML(typ="safe")
+        yaml.Constructor = _GitHubConstructor
+        return yaml.load(content)
 
     def _read(self, path: Path) -> str:
         """Read a file of the repository, refusing one that resolves outside it.

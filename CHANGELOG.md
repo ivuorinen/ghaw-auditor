@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `continue-on-error`, `timeout-minutes`, `strategy` and `env`, runner-group
     `runs-on` mappings, `host:container` port mappings and null env values raised
     `ValidationError`, which (with the skip above) exempted the workflow from policy.
+    A plain date such as `2024-01-01` now loads as the string GitHub reads, not a
+    `date` that failed every string field.
 - **Actions inside local composite actions are checked.** The action-level rules
     follow `uses: ./…` into composite actions, transitively; wrapping a denied or
     unpinned action in one bypassed every rule.
