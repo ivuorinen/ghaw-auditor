@@ -206,9 +206,11 @@ class AuditService:
         actions: dict[str, ActionManifest] = {}
         unresolved: dict[str, str] = {}
         if not offline and self.resolver:
+            # Paired before resolution, while every canonical_key() is still the tag key.
+            occurrences = [(ref, unique_actions[ref.canonical_key()]) for ref in all_actions]
             actions = self.resolver.resolve_actions(list(unique_actions.values()))
             unresolved = dict(self.resolver.last_failures)
-            self._propagate_resolved_shas(workflows, unique_actions)
+            self._propagate_resolved_shas(occurrences)
 
         analysis = self.analyzer.analyze_workflows(workflows, actions)
 
@@ -230,21 +232,24 @@ class AuditService:
         )
 
     @staticmethod
-    def _propagate_resolved_shas(workflows: dict[str, WorkflowMeta], unique_actions: dict[str, ActionRef]) -> None:
+    def _propagate_resolved_shas(occurrences: list[tuple[ActionRef, ActionRef]]) -> None:
         """Copy each representative's resolved SHA onto every other occurrence.
 
         The resolver receives one de-duplicated ActionRef per key and sets
         ``resolved_sha`` on it alone; the other occurrences of the same
         `owner/repo@ref` kept the tag, so their ``canonical_key()`` no longer
         matched the resolved inventory and reports listed only the first user.
-        ``unique_actions`` is keyed by the pre-resolution key, which is what
-        each unresolved occurrence still reports. Job lists share these objects.
+        Job lists share these objects.
+
+        ``occurrences`` pairs each reference with its representative before
+        resolution. Looking the representative up afterwards used a resolved
+        reference's new SHA key, which can name a different reference written
+        with that literal SHA; when that lookup had failed, its ``None`` replaced
+        the SHA the tag had resolved to.
         """
-        for workflow in workflows.values():
-            for ref in workflow.actions_used:
-                representative = unique_actions.get(ref.canonical_key())
-                if representative is not None and representative is not ref:
-                    ref.resolved_sha = representative.resolved_sha
+        for ref, representative in occurrences:
+            if representative is not ref:
+                ref.resolved_sha = representative.resolved_sha
 
 
 class DiffService:

@@ -360,14 +360,46 @@ class _StubClient:
         """Nothing to release."""
 
 
-def _online_service(root: Path) -> AuditService:
-    """AuditService with a Resolver over the stub client and a temp cache."""
+class _LiteralShaFailsClient(_StubClient):
+    """Resolves tags to the stub SHA, but a ref written as that SHA fails to resolve."""
+
+    def get_ref_sha(self, owner: str, repo: str, ref: str) -> str:
+        """Fail for the literal stub SHA, resolve everything else as the stub does."""
+        if ref == "a" * 40:
+            raise RuntimeError("HTTP 422")
+        return super().get_ref_sha(owner, repo, ref)
+
+
+def _online_service(root: Path, client: _StubClient | None = None) -> AuditService:
+    """AuditService with a Resolver over the stub (or given) client and a temp cache."""
     from ghaw_auditor.cache import Cache
     from ghaw_auditor.resolver import Resolver
 
     cache = Cache(root / "cache")
-    resolver = Resolver(_StubClient(), cache, root, concurrency=2)  # type: ignore[arg-type]
+    resolver = Resolver(client or _StubClient(), cache, root, concurrency=2)  # type: ignore[arg-type]
     return AuditService(Scanner(root), Parser(root), Analyzer(), resolver=resolver, closeables=[cache])
+
+
+def test_failed_literal_sha_lookup_keeps_the_tags_resolved_sha(tmp_path: Path) -> None:
+    """`@v4` resolving to S keeps S when `@S` written literally fails to resolve."""
+    sha = "a" * 40
+    _make(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n"
+                f"      - uses: actions/checkout@v4\n      - uses: actions/checkout@{sha}\n"
+            )
+        },
+    )
+
+    with _online_service(tmp_path, _LiteralShaFailsClient()) as service:
+        result = service.scan()
+
+    tagged, literal = result.workflows[".github/workflows/ci.yml"].actions_used
+    assert tagged.resolved_sha == sha
+    assert literal.resolved_sha is None
+    assert list(result.unresolved_actions) == [f"actions/checkout@{sha}"]
 
 
 def test_resolved_sha_reaches_every_occurrence(tmp_path: Path) -> None:
