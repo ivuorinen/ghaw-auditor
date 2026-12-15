@@ -31,8 +31,18 @@ logger = logging.getLogger(__name__)
 # Secret references are found inside expression bodies, not by matching a whole
 # `${{ secrets.NAME }}`: that missed `secrets.A || github.token`, `secrets['A']`
 # and `toJSON(secrets)`, which exposes every secret.
-_SECRET_REF_RE = re.compile(r"\bsecrets\s*(?:\.\s*(\w+)|\[\s*['\"]([^'\"]+)['\"]\s*\])")
-_ALL_SECRETS_RE = re.compile(r"\btoJSON\s*\(\s*secrets\s*\)", re.IGNORECASE)
+#
+# One left-to-right pass over an expression body. A single-quoted string literal
+# (GitHub escapes a quote by doubling it) is consumed whole, so the text inside
+# `'secrets.FAKE'` or `'toJSON(secrets)'` is never read as a reference; matching
+# each pattern over the raw body recorded both. The index form `secrets['NAME']`
+# is the first alternative, so its quoted name is taken before a literal can be.
+_SECRET_TOKEN_RE = re.compile(
+    r"\bsecrets\s*\[\s*['\"](?P<indexed>[^'\"]+)['\"]\s*\]"
+    r"|'(?:[^']|'')*'"
+    r"|\bsecrets\s*\.\s*(?P<dotted>\w+)"
+    r"|(?P<all>\b(?i:tojson)\s*\(\s*secrets\s*\))"
+)
 
 # Recorded in `secrets_used` when an expression serialises the whole secrets
 # context (`toJSON(secrets)`): every secret is exposed, not a named one.
@@ -421,13 +431,17 @@ class Parser:
         ``content`` is parsed YAML (or a string). Every expression body is
         searched, so `secrets.A || github.token` and `secrets['A']` count;
         `toJSON(secrets)` adds :data:`ALL_SECRETS` because it exposes them all.
+        Text inside a string literal (`'secrets.A'`) reads no secret and counts
+        for nothing; see :data:`_SECRET_TOKEN_RE`.
         """
         found: set[str] = set()
         for text in self._iter_strings(content):
             for expression in _expressions(text):
-                found.update(dotted or indexed for dotted, indexed in _SECRET_REF_RE.findall(expression))
-                if _ALL_SECRETS_RE.search(expression):
-                    found.add(ALL_SECRETS)
+                for token in _SECRET_TOKEN_RE.finditer(expression):
+                    if token["all"]:
+                        found.add(ALL_SECRETS)
+                    elif name := token["indexed"] or token["dotted"]:
+                        found.add(name)
         return found
 
     def parse_action(self, path: Path) -> ActionManifest:

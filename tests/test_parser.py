@@ -977,6 +977,20 @@ def test_secret_extraction_covers_every_expression_form(tmp_path: Path) -> None:
     assert workflow.secrets_used == {"TOP_LEVEL", "DEPLOY_KEY", "NPM_TOKEN", "IN_LIST", "*"}
 
 
+def test_string_literals_in_expressions_are_not_secret_references() -> None:
+    """`'secrets.X'` and `'toJSON(secrets)'` are text; indexed and argument references still count."""
+    content = {
+        "A": "${{ 'secrets.FAKE' }}",
+        "B": "${{ 'toJSON(secrets)' }}",
+        "C": "${{ 'it''s secrets.QUOTED' }}",
+        "D": "${{ secrets['REAL'] }}",
+        "E": "${{ format('{0}', secrets.ALSO) }}",
+        "F": "${{ TOJSON(secrets) }}",
+    }
+
+    assert Parser(Path.cwd())._extract_secrets(content) == {"REAL", "ALSO", "*"}
+
+
 def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
     """Leftmost, non-overlapping, closed at the first `}}`; unclosed tails are dropped."""
     text = "${{}} a ${{ x ${{ secrets.A }} b ${{ secrets.B }}} c ${{ unclosed"
