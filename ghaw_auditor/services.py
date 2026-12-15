@@ -186,13 +186,19 @@ class AuditService:
         an `action.yml` symlinked out of the checkout already failed it.
 
         A directory that cannot be resolved, such as a symlink to itself, is
-        recorded the same way: the error escaped `scan` and the run exited 2
-        without writing any report. ``Path.resolve`` raises ``RuntimeError`` for
-        a symlink loop before Python 3.13 and ``OSError`` from 3.13 on.
+        recorded the same way. Resolution is strict so that a loop raises on
+        every Python: ``RuntimeError`` before 3.13, ``OSError`` from 3.13, where
+        a non-strict ``resolve`` returns the loop unresolved and it passed as a
+        missing directory. Before 3.13 the error escaped `scan` and the run
+        exited 2 without writing any report. A path that does not exist is
+        resolved non-strictly, because only where it points matters.
         """
         repo = self.scanner.repo_path
+        path = repo / key
         try:
-            directory = (repo / key).resolve()
+            directory = path.resolve(strict=True)
+        except FileNotFoundError:
+            directory = path.resolve()
         except (OSError, RuntimeError):
             parse_errors[key] = "action directory cannot be resolved (a symlink loop or unreadable path); not read"
             return None
