@@ -421,6 +421,28 @@ def test_scan_records_a_referenced_action_directory_that_cannot_be_resolved(tmp_
     assert sorted(result.workflows) == [".github/workflows/ci.yml", ".github/workflows/ok.yml"]
 
 
+def test_scan_records_a_missing_path_that_leads_into_a_symlink_loop(tmp_path: Path) -> None:
+    """`build/x -> missing/../loop` fails strict resolution, and the fallback raised the loop out of `scan`."""
+    job = "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+    repo = _make(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": job + "      - uses: ./build/x\n",
+            ".github/workflows/ok.yml": job + "      - run: echo\n",
+        },
+    )
+    (repo / "build").mkdir()
+    (repo / "build/loop").symlink_to("loop")
+    (repo / "build/x").symlink_to("missing/../loop")
+
+    result = _service(repo).scan(offline=True)
+
+    # Before Python 3.13 the fallback raises on the loop; later versions find no manifest
+    # through it. The reason differs, but the reference is unverified either way.
+    assert list(result.parse_errors) == ["build/x"]
+    assert sorted(result.workflows) == [".github/workflows/ci.yml", ".github/workflows/ok.yml"]
+
+
 def test_scan_records_unparseable_referenced_local_action(tmp_path: Path) -> None:
     """A referenced manifest in a pruned directory that fails to parse is unverified, not skipped."""
     _make(

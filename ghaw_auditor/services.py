@@ -201,9 +201,13 @@ class AuditService:
         repo = self.scanner.repo_path
         path = repo / key
         try:
-            directory = path.resolve(strict=True)
-        except FileNotFoundError:
-            directory = path.resolve()
+            # The fallback is inside the outer handler: before Python 3.13 it
+            # raises RuntimeError for a missing component that leads back into
+            # a loop (`missing/../loop`), and a sibling `except` does not catch it.
+            try:
+                directory = path.resolve(strict=True)
+            except FileNotFoundError:
+                directory = path.resolve()
         except (OSError, RuntimeError):
             parse_errors[key] = "action directory cannot be resolved (a symlink loop or unreadable path); not read"
             return None
