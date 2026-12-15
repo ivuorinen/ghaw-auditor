@@ -394,16 +394,26 @@ class Parser:
         )
 
     @classmethod
-    def _iter_strings(cls, value: Any) -> Iterator[str]:
-        """Yield every string value in parsed YAML (mapping keys are not expressions)."""
+    def _iter_strings(cls, value: Any, seen: set[int] | None = None) -> Iterator[str]:
+        """Yield every string value in parsed YAML (mapping keys are not expressions).
+
+        Each mapping and list is walked once, by identity. A YAML alias loads as
+        the same object, so `aN: &aN [*aPrev, *aPrev]` doubles the paths to every
+        leaf at each level, and walking every path took exponential time on a few
+        hundred bytes before `WorkflowMeta` could reject the value. A container
+        seen before cannot yield a string its first walk did not.
+        """
         if isinstance(value, str):
             yield value
-        elif isinstance(value, dict):
-            for item in value.values():
-                yield from cls._iter_strings(item)
-        elif isinstance(value, list):
-            for item in value:
-                yield from cls._iter_strings(item)
+            return
+        if not isinstance(value, dict | list):
+            return
+        seen = set() if seen is None else seen
+        if id(value) in seen:
+            return
+        seen.add(id(value))
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from cls._iter_strings(item, seen)
 
     def _extract_secrets(self, content: Any) -> set[str]:
         """Collect secret names referenced in any `${{ … }}` expression in content.

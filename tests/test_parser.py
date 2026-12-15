@@ -984,6 +984,16 @@ def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
     assert list(_expressions(text)) == ["", " x ${{ secrets.A ", " secrets.B "]
 
 
+def test_aliased_collections_are_walked_once() -> None:
+    """30 levels of `aN: &aN [*aPrev, *aPrev]` is 2**30 paths to one leaf; each list is walked once."""
+    lines = ["a0: &a0 ['${{ secrets.DEEP }}']"] + [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, 31)]
+    data = Parser._load("\n".join(lines))
+    started = time.perf_counter()
+
+    assert Parser(Path.cwd())._extract_secrets(data) == {"DEEP"}
+    assert time.perf_counter() - started < 1.0
+
+
 def test_unclosed_expressions_are_scanned_in_linear_time() -> None:
     """300 KB of unclosed `${{` returns at once; the lazy regex was quadratic (~15 s at 64 KB)."""
     started = time.perf_counter()
