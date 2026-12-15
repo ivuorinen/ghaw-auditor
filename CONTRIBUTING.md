@@ -10,9 +10,12 @@ pre-commit install
 
 `uv sync --extra dev` installs the project (editable) plus pytest, mypy and
 ruff; plain `uv sync` removes them again. pre-commit is not in the dev extra:
-`uv tool install` puts the version CI runs on your `PATH`. Install it as a
-tool rather than through `uvx`, because the git hook records the interpreter
-it was installed with and `uv cache clean` deletes `uvx` environments.
+`uv tool install` puts the version CI runs in uv's tool directory
+(`uv tool dir --bin`). If uv warns that this directory is not on your `PATH`,
+run `uv tool update-shell` and open a new shell before `pre-commit install`.
+Install it as a tool rather than through `uvx`, because the git hook records
+the interpreter it was installed with and `uv cache clean` deletes `uvx`
+environments.
 `pre-commit install` enables the formatting, Markdown/YAML lint, workflow lint,
 checkov, gitleaks and EditorConfig hooks that run on every commit.
 
