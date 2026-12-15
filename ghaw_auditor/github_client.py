@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 from tenacity import RetryCallState, retry, retry_if_exception, stop_after_attempt, wait_exponential
+from tenacity.stop import stop_base
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +76,10 @@ def wait_for_retry(retry_state: RetryCallState) -> float:
     """Seconds to wait before the next attempt.
 
     Honours ``retry-after`` (seconds) or, with the quota spent,
-    ``x-ratelimit-reset`` (epoch seconds), capped at MAX_RATE_LIMIT_WAIT; a fixed
-    exponential backoff used to burn every attempt before the window reopened.
-    Anything else falls back to exponential backoff.
+    ``x-ratelimit-reset`` (epoch seconds); a fixed exponential backoff used to
+    burn every attempt before the window reopened. The delay is returned whole,
+    never shortened: :class:`StopWhenWaitExceedsBudget` decides whether it is
+    worth waiting. Anything else falls back to exponential backoff.
     """
     outcome = retry_state.outcome
     error = outcome.exception() if outcome is not None else None
@@ -85,11 +87,28 @@ def wait_for_retry(retry_state: RetryCallState) -> float:
         headers = error.response.headers
         try:
             if "retry-after" in headers:
-                return min(float(headers["retry-after"]), MAX_RATE_LIMIT_WAIT)
-            return min(max(float(headers["x-ratelimit-reset"]) - time.time(), 0.0), MAX_RATE_LIMIT_WAIT)
+                return float(headers["retry-after"])
+            return max(float(headers["x-ratelimit-reset"]) - time.time(), 0.0)
         except (KeyError, ValueError):
             pass
     return float(_exponential_wait(retry_state))
+
+
+class StopWhenWaitExceedsBudget(stop_base):
+    """Give up when the next wait is longer than MAX_RATE_LIMIT_WAIT.
+
+    tenacity computes the wait before it consults ``stop``, so
+    ``upcoming_sleep`` is the delay GitHub asked for. Capping that delay retried
+    before the window reopened: GitHub refused again, two more requests went
+    against a spent quota, and a resolver worker was held for two minutes before
+    failing anyway. tenacity's ``stop_before_delay`` bounds the total time since
+    the first attempt instead, which would also cut network-error retries short.
+    A ``stop_base`` subclass because tenacity types ``|`` for those only.
+    """
+
+    def __call__(self, retry_state: RetryCallState) -> bool:
+        """True when the delay GitHub asked for is over the budget."""
+        return retry_state.upcoming_sleep > MAX_RATE_LIMIT_WAIT
 
 
 class GitHubClient:
@@ -122,7 +141,7 @@ class GitHubClient:
     @retry(
         retry=retry_if_exception(should_retry_http_error),
         wait=wait_for_retry,
-        stop=stop_after_attempt(3),
+        stop=stop_after_attempt(3) | StopWhenWaitExceedsBudget(),
         # Without reraise, tenacity wraps the final error in RetryError and the
         # status code, URL and reason never reach the caller or the logs.
         reraise=True,
@@ -159,7 +178,7 @@ class GitHubClient:
     @retry(
         retry=retry_if_exception(should_retry_http_error),
         wait=wait_for_retry,
-        stop=stop_after_attempt(3),
+        stop=stop_after_attempt(3) | StopWhenWaitExceedsBudget(),
         # Without reraise, tenacity wraps the final error in RetryError and the
         # status code, URL and reason never reach the caller or the logs.
         reraise=True,

@@ -12,6 +12,7 @@ from ghaw_auditor.github_client import (
     MAX_RATE_LIMIT_WAIT,
     GitHubClient,
     RateLimitError,
+    StopWhenWaitExceedsBudget,
     is_rate_limited,
     should_retry_http_error,
     wait_for_retry,
@@ -426,7 +427,7 @@ def test_rate_limited_403_is_retried_and_plain_403_is_not() -> None:
 def test_wait_for_retry_honours_rate_limit_headers() -> None:
     """retry-after and x-ratelimit-reset decide the wait, capped; bad values fall back."""
     assert wait_for_retry(_retry_state(_status_error(429, {"retry-after": "7"}))) == 7.0
-    assert wait_for_retry(_retry_state(_status_error(429, {"retry-after": "3600"}))) == MAX_RATE_LIMIT_WAIT
+    assert wait_for_retry(_retry_state(_status_error(429, {"retry-after": "3600"}))) == 3600.0
     reset = str(time.time() + 10)
     assert (
         0
@@ -437,6 +438,32 @@ def test_wait_for_retry_honours_rate_limit_headers() -> None:
     assert wait_for_retry(_retry_state(_status_error(429, {"retry-after": "soon"}))) == 2.0
     assert wait_for_retry(_retry_state(_status_error(503))) == 2.0
     assert wait_for_retry(_retry_state(None)) == 2.0
+
+
+def _upcoming(seconds: float) -> Any:
+    """Minimal RetryCallState stand-in exposing the wait tenacity is about to sleep."""
+    return SimpleNamespace(upcoming_sleep=seconds)
+
+
+def test_stop_when_wait_exceeds_budget() -> None:
+    """A wait over the budget stops retrying; one within it is still waited out."""
+    stop = StopWhenWaitExceedsBudget()
+    assert stop(_upcoming(MAX_RATE_LIMIT_WAIT + 1)) is True
+    assert stop(_upcoming(MAX_RATE_LIMIT_WAIT)) is False
+
+
+@patch("httpx.Client")
+def test_rate_limit_longer_than_the_budget_fails_without_retrying(mock_client_class: Mock) -> None:
+    """`retry-after: 3600` fails after one request; it is not retried early against a spent quota."""
+    mock_client = Mock()
+    mock_client.get.return_value = Mock(raise_for_status=Mock(side_effect=_status_error(429, {"retry-after": "3600"})))
+    mock_client_class.return_value = mock_client
+
+    with patch.object(GitHubClient.get_ref_sha.retry, "sleep") as sleep, pytest.raises(RateLimitError):
+        GitHubClient().get_ref_sha("owner", "repo", "v1")
+
+    assert mock_client.get.call_count == 1
+    sleep.assert_not_called()
 
 
 @patch("httpx.Client")

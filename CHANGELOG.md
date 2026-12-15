@@ -82,8 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unresolved actions are reported** on the console, in `unresolved.json` and
     in the report, instead of disappearing from the inventory.
 - **GitHub rate limits** are retried after `retry-after` / `x-ratelimit-reset`
-    (capped at 60 s) and reported as rate limits rather than token-permission
-    errors.
+    when that is at most 60 s away; a longer window fails at once instead of
+    retrying early against a spent quota. Either way the action is reported as
+    rate limited rather than as a token-permission error.
 - **Baselines** are written atomically, record the package version and the
     checked-out commit (read from `.git`, no git process), and use UTC timestamps.
 - **Strings from the scanned repository are escaped** before Rich renders them;
