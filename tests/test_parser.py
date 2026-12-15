@@ -1056,6 +1056,39 @@ def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
     assert list(_expressions(text)) == ["", " x ${{ secrets.A ", " secrets.B "]
 
 
+@pytest.mark.parametrize(
+    ("text", "bodies"),
+    [
+        pytest.param("${{ '}} ${{ x }}' }}", [" '}} ${{ x }}' "], id="close-inside-a-literal"),
+        pytest.param("${{ 'it''s }}' }} ${{ y }}", [" 'it''s }}' ", " y "], id="doubled-quote"),
+        pytest.param("${{ 'a' }}${{ 'b' }}", [" 'a' ", " 'b' "], id="adjacent"),
+        pytest.param("${{ 'never closed }} ${{ y }}", [], id="unclosed-literal"),
+    ],
+)
+def test_an_expression_ends_at_the_first_close_outside_a_string(text: str, bodies: list[str]) -> None:
+    """As GitHub's TemplateReader reads it; an unclosed expression makes the scalar literal text."""
+    assert list(_expressions(text)) == bodies
+
+
+def test_a_close_inside_a_string_literal_reads_no_secret() -> None:
+    """`'}} ${{ secrets.FAKE }}'` is text inside one expression, not a second expression."""
+    content = {
+        "A": "${{ '}} ${{ secrets.FAKE }}' }}",
+        "B": "${{ 'it''s }}' || secrets.REAL }}",
+    }
+
+    assert Parser(Path.cwd())._extract_secrets(content) == {"REAL"}
+
+
+def test_string_literals_are_scanned_in_linear_time() -> None:
+    """Many closed expressions, then quotes that never close, are each passed once."""
+    text = "${{ 'a''b' }} " * 30_000 + "${{ " + "''" * 100_000 + "'"
+    started = time.perf_counter()
+
+    assert len(list(_expressions(text))) == 30_000
+    assert time.perf_counter() - started < 1.0
+
+
 def test_aliases_that_expand_past_githubs_node_limit_are_refused() -> None:
     """Each level of `aN: &aN [*aPrev, *aPrev]` doubles; 841 bytes wrote a 1 GB workflows.json."""
     lines = ["a0: &a0 [x]"] + [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, 31)]

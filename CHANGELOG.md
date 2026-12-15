@@ -88,6 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     instead of being dropped as unrecognised.
 - **The secrets inventory finds every reference form:** `||` fallbacks,
     `secrets['NAME']`, workflow-level `env`, and `toJSON(secrets)` (listed as `*`).
+    An expression ends at the first `}}` outside a string literal, as GitHub
+    reads it, so text in `${{ '}} ${{ secrets.X }}' }}` is not a reference.
 - **`require_pinned_actions` covers `docker://` actions**, which must carry an
     `@sha256:` digest.
 - **`--log-json` emits JSON**, one object per record; it printed plain text.

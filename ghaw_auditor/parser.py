@@ -59,19 +59,34 @@ _SECRET_TOKEN_RE = re.compile(
 ALL_SECRETS = "*"
 
 
+# What can end an expression: a quote, which starts or ends a string literal
+# (a doubled quote toggles twice), or a closing `}}`.
+_EXPRESSION_DELIMITER_RE = re.compile(r"'|\}\}")
+
+
 def _expressions(text: str) -> Iterator[str]:
     """Yield the body of every `${{ … }}` expression in text, left to right.
 
-    A `str.find` scan instead of `findall(r"\\$\\{\\{(.*?)\\}\\}")`: the lazy
-    regex retried from every unclosed `${{` and rescanned the rest of the string
-    each time, so a 64 KB scalar of unclosed openings took about 15 s, before
-    the workflow was even validated. When no `}}` follows an opening, none
-    follows a later one either, so the scan stops there and stays linear.
+    An expression ends where GitHub's TemplateReader ends it: at the first `}}`
+    outside a single-quoted string literal, so `${{ '}} ${{ secrets.X }}' }}`
+    is one expression returning text, not a reference to X. An expression with
+    no end makes the whole scalar literal text to GitHub, so the scan stops.
+
+    Each character is passed once: a delimiter scan runs from an opening to its
+    end, and the next opening is searched from there. The lazy regex
+    `findall(r"\\$\\{\\{(.*?)\\}\\}")` this replaced rescanned the rest of the
+    string from every unclosed `${{`, about 15 s on a 64 KB scalar.
     """
     start = text.find("${{")
     while start != -1:
-        end = text.find("}}", start + 3)
-        if end == -1:
+        in_string = False
+        for delimiter in _EXPRESSION_DELIMITER_RE.finditer(text, start + 3):
+            if delimiter[0] == "'":
+                in_string = not in_string
+            elif not in_string:
+                end = delimiter.start()
+                break
+        else:
             return
         yield text[start + 3 : end]
         start = text.find("${{", end + 2)
