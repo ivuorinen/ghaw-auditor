@@ -1,6 +1,10 @@
 """Tests for resolver with mocked API."""
 
+import sqlite3
+from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -662,3 +666,50 @@ def test_resolve_github_action_reports_missing_manifest_on_double_404(
 
     assert manifest is None
     assert "manifest not found" in caplog.text.lower()
+
+
+class _InlineExecutor:
+    """ThreadPoolExecutor stand-in that runs each task inside submit.
+
+    Makes the worker finish before submit returns, the interleaving in which a
+    key read after submit already sees the worker's resolved_sha.
+    """
+
+    def __init__(self, max_workers: int) -> None:
+        """Accept and ignore the pool size."""
+
+    def __enter__(self) -> "_InlineExecutor":
+        """Enter the executor context."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Nothing to shut down."""
+
+    def submit(self, fn: Callable[..., Any], *args: Any) -> Future[Any]:
+        """Run fn now and return its already-completed future."""
+        future: Future[Any] = Future()
+        try:
+            future.set_result(fn(*args))
+        except Exception as e:
+            future.set_exception(e)
+        return future
+
+
+def test_failure_is_recorded_under_the_tag_key_when_the_worker_finishes_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after resolved_sha is set still lands under `owner/repo@v1`, not the SHA key."""
+    monkeypatch.setattr("ghaw_auditor.resolver.ThreadPoolExecutor", _InlineExecutor)
+    client = Mock(get_ref_sha=Mock(return_value="b" * 40))
+    cache = Mock(
+        get=Mock(side_effect=[None, sqlite3.OperationalError("disk I/O error")]),
+        set=Mock(),
+        make_key=Mock(return_value="k"),
+    )
+    resolver = Resolver(client, cache, tmp_path)
+    action = ActionRef(type=ActionType.GITHUB, owner="o", repo="r", ref="v1", source_file="w.yml")
+
+    resolver.resolve_actions([action])
+
+    assert action.resolved_sha == "b" * 40
+    assert resolver.last_failures == {"o/r@v1": "disk I/O error"}

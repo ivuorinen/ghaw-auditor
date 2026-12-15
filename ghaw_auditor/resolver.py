@@ -50,12 +50,20 @@ class Resolver:
         self.last_failures: dict[str, str] = {}
 
     def resolve_actions(self, actions: list[ActionRef]) -> dict[str, ActionManifest]:
-        """Resolve multiple action references in parallel."""
+        """Resolve multiple action references in parallel.
+
+        Each key is read before its action is submitted. A worker sets
+        ``resolved_sha``, which changes ``canonical_key()``, and a dict
+        comprehension evaluates ``submit`` before the value; a worker that had
+        already finished made a failure land under its SHA key, not the tag key
+        the caller reports.
+        """
         resolved: dict[str, ActionManifest] = {}
         self.last_failures = {}
 
         with ThreadPoolExecutor(max_workers=self.concurrency) as executor:
-            futures = {executor.submit(self._resolve_action, action): action.canonical_key() for action in actions}
+            keyed = [(action.canonical_key(), action) for action in actions]
+            futures = {executor.submit(self._resolve_action, action): key for key, action in keyed}
 
             for future in as_completed(futures):
                 original_key = futures[future]
