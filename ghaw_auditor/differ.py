@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -89,12 +90,20 @@ class Differ:
         """Write JSON to a sibling temp file and rename it over path.
 
         os.replace is atomic on one filesystem, so readers see the old file or
-        the new one, never a partial write.
+        the new one, never a partial write. The temp name is unique per write:
+        a fixed `<name>.tmp` was shared by concurrent saves, so one writer could
+        write through its open handle into the file another had just installed,
+        leaving invalid JSON. Created with "x" rather than mkstemp, which would
+        make every baseline file 0600. A failed write removes its temp file.
         """
-        tmp = path.with_name(path.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2, default=str)
-        os.replace(tmp, path)
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            with open(tmp, "x", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, default=str)
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
     def diff_workflows(self, baseline: dict[str, WorkflowMeta], current: dict[str, WorkflowMeta]) -> list[WorkflowDiff]:
         """Compare workflows."""

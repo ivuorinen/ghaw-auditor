@@ -1,5 +1,7 @@
 """Tests for differ module."""
 
+import json
+import os
 from pathlib import Path
 
 import pytest
@@ -686,3 +688,24 @@ def test_interrupted_baseline_save_keeps_previous_baseline(tmp_path: Path) -> No
         differ.save_baseline({"w.yml": WorkflowMeta(name="new", path="w.yml")}, {})
 
     assert differ.load_baseline().workflows["w.yml"].name == "old"
+    assert not list((tmp_path / "baseline").glob("*.tmp"))  # the failed write removed its temp file
+
+
+def test_each_baseline_write_uses_its_own_temp_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two writes to one path never share a temp file, so concurrent saves cannot interleave."""
+    target = tmp_path / "meta.json"
+    sources: list[str] = []
+    real_replace = os.replace
+
+    def recording_replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+        """Record the temp file being installed, then install it."""
+        sources.append(os.fspath(src))
+        real_replace(src, dst)
+
+    monkeypatch.setattr("ghaw_auditor.differ.os.replace", recording_replace)
+    Differ._write_json_atomic(target, {"n": 1})
+    Differ._write_json_atomic(target, {"n": 2})
+
+    assert len(set(sources)) == 2
+    assert json.loads(target.read_text()) == {"n": 2}
+    assert [p.name for p in tmp_path.iterdir()] == ["meta.json"]
