@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from ruamel.yaml.constructor import ConstructorError
 
 from ghaw_auditor.models import ActionType, PermissionLevel, WorkflowMeta
 from ghaw_auditor.parser import Parser, _expressions
@@ -931,6 +932,12 @@ def test_tagged_step_lists_are_read_as_github_reads_them(tmp_path: Path, tag: st
 def test_a_tagged_set_is_read_as_a_mapping() -> None:
     """`!!set {A}` is a mapping of A to null to GitHub, not a Python set."""
     assert Parser._load("env: !!set {A, B}\n") == {"env": {"A": None, "B": None}}
+
+
+def test_binary_scalars_are_refused_as_github_refuses_them() -> None:
+    """`!!binary` is outside the core schema GitHub reads; non-UTF-8 bytes broke the report."""
+    with pytest.raises(ConstructorError, match="tag:yaml.org,2002:binary"):
+        Parser._load("x: !!binary /w==\n")
 
 
 def test_composite_action_records_step_references() -> None:

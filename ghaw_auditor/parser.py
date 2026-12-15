@@ -89,6 +89,10 @@ class _GitHubConstructor(SafeConstructor):
     runs as an ordinary list of steps. ruamel built `!!pairs` as tuples,
     `!!omap` as one mapping and `!!set` as a set, and the workflow was reported
     as unparseable.
+
+    `!!binary` is refused, as GitHub refuses a scalar tag outside the core
+    schema. It loaded as ``bytes``, and bytes that are not UTF-8 aborted the
+    whole scan when the report was written, losing every other file's results.
     """
 
     def construct_by_node_kind(self, node: Node) -> Any:
@@ -99,6 +103,7 @@ class _GitHubConstructor(SafeConstructor):
 
 
 _GitHubConstructor.add_constructor("tag:yaml.org,2002:timestamp", SafeConstructor.construct_yaml_str)
+_GitHubConstructor.add_constructor("tag:yaml.org,2002:binary", SafeConstructor.construct_undefined)
 for _tag in ("omap", "pairs", "set"):
     _GitHubConstructor.add_constructor(f"tag:yaml.org,2002:{_tag}", _GitHubConstructor.construct_by_node_kind)
 

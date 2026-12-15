@@ -864,6 +864,28 @@ def test_scan_enforce_fails_when_a_workflow_cannot_be_parsed(tmp_path: Path) -> 
     assert "could not be verified" in _flat(result.output)
 
 
+@pytest.mark.parametrize("matrix", [pytest.param("x: [!!binary /w==]", id="non-utf8-binary")])
+def test_a_value_the_report_cannot_write_fails_only_its_own_file(tmp_path: Path, matrix: str) -> None:
+    """Such a workflow is listed as unparsed; the scan still reports every other file."""
+    job = "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"
+    repo = _write_repo(
+        tmp_path / "repo",
+        {
+            ".github/workflows/good.yml": _READ_ONLY + job,
+            ".github/workflows/bad.yml": _READ_ONLY + job + f"    strategy:\n      matrix:\n        {matrix}\n",
+        },
+    )
+    out = tmp_path / "o"
+
+    result = runner.invoke(
+        app, ["scan", "--repo", str(repo), "--offline", "--format-type", "json", "--output", str(out)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "bad.yml" in _flat(result.output)
+    assert list(json.loads((out / "workflows.json").read_text())) == [".github/workflows/good.yml"]
+
+
 def test_scan_enforce_applies_default_policy_without_policy_file(tmp_path: Path) -> None:
     """scan --enforce with no --policy-file enforces the documented defaults, like validate."""
     repo = _write_repo(
