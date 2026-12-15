@@ -208,16 +208,16 @@ class AuditService:
                 directory = path.resolve(strict=True)
             except FileNotFoundError:
                 directory = path.resolve()
+            if not directory.is_relative_to(repo):
+                parse_errors[key] = "action directory resolves outside the repository; not read"
+                return None
+            # Before Python 3.14, probing a directory that cannot be searched
+            # raises PermissionError instead of answering False.
+            action_file = next((f for f in (directory / "action.yml", directory / "action.yaml") if f.is_file()), None)
         except (OSError, RuntimeError):
             parse_errors[key] = "action directory cannot be resolved (a symlink loop or unreadable path); not read"
             return None
-        if not directory.is_relative_to(repo):
-            parse_errors[key] = "action directory resolves outside the repository; not read"
-            return None
-        action_file = directory / "action.yml"
-        if not action_file.is_file():
-            action_file = directory / "action.yaml"
-        if not action_file.is_file():
+        if action_file is None:
             parse_errors[key] = "no action.yml or action.yaml at this path in the repository; not verified"
             return None
         return self._parse_local_action(action_file, parse_errors)

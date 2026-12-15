@@ -1,5 +1,6 @@
 """Tests for service layer."""
 
+import os
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -441,6 +442,33 @@ def test_scan_records_a_missing_path_that_leads_into_a_symlink_loop(tmp_path: Pa
     # through it. The reason differs, but the reference is unverified either way.
     assert list(result.parse_errors) == ["build/x"]
     assert sorted(result.workflows) == [".github/workflows/ci.yml", ".github/workflows/ok.yml"]
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs POSIX permissions that bind the user"
+)
+def test_scan_records_a_referenced_action_directory_it_cannot_search(tmp_path: Path) -> None:
+    """Probing a mode-000 directory raised PermissionError out of `scan` before Python 3.14."""
+    job = "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+    repo = _make(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": job + "      - uses: ./build/private\n",
+            ".github/workflows/ok.yml": job + "      - run: echo\n",
+            "build/private/action.yml": "name: private\nruns:\n  using: composite\n  steps: []\n",
+        },
+    )
+    private = repo / "build/private"
+    private.chmod(0)
+    try:
+        result = _service(repo).scan(offline=True)
+    finally:
+        private.chmod(0o755)
+
+    # Python 3.14 answers False for the probe instead of raising; the reason differs,
+    # but the reference is unverified either way and every workflow is scanned.
+    assert sorted(result.workflows) == [".github/workflows/ci.yml", ".github/workflows/ok.yml"]
+    assert list(result.parse_errors) == ["build/private"]
 
 
 def test_scan_records_unparseable_referenced_local_action(tmp_path: Path) -> None:
