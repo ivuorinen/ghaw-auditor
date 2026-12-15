@@ -37,12 +37,16 @@ logger = logging.getLogger(__name__)
 # `'secrets.FAKE'` or `'toJSON(secrets)'` is never read as a reference; matching
 # each pattern over the raw body recorded both. The index form `secrets['NAME']`
 # is the first alternative, so its quoted name is taken before a literal can be.
-# `(?<![\w.])` keeps to the root `secrets` context: `\b` also matched after a dot,
-# so `github.event.client_payload.secrets.TOKEN` counted as a secret named TOKEN.
+# A property access (a dot, optional whitespace, a name) is consumed as one
+# token, so a `secrets` after a dot is a property of another object, never the
+# root context: `github.event.client_payload.secrets.TOKEN` counted as a secret
+# named TOKEN, and a one-character lookbehind still let `payload. secrets.TOKEN`
+# through, since the expression lexer allows whitespace around the dot.
 _SECRET_TOKEN_RE = re.compile(
-    r"(?<![\w.])secrets\s*\[\s*['\"](?P<indexed>[^'\"]+)['\"]\s*\]"
+    r"\bsecrets\s*\[\s*['\"](?P<indexed>[^'\"]+)['\"]\s*\]"
     r"|'(?:[^']|'')*'"
-    r"|(?<![\w.])secrets\s*\.\s*(?P<dotted>\w+)"
+    r"|\.\s*\w+"
+    r"|\bsecrets\s*\.\s*(?P<dotted>\w+)"
     r"|(?P<all>\b(?i:tojson)\s*\(\s*secrets\s*\))"
 )
 

@@ -997,9 +997,12 @@ def test_only_the_root_secrets_context_counts() -> None:
         "A": "${{ github.event.client_payload.secrets.TOKEN }}",
         "B": "${{ github.event.client_payload.secrets['KEY'] }}",
         "C": "${{ fromJSON(inputs.cfg).secrets.X || secrets.ROOT }}",
+        "D": "${{ github.event.client_payload. secrets.SPACED }}",
+        "E": "${{ github.event.client_payload .\n secrets['SPACED_KEY'] }}",
+        "F": "${{ secrets . ALSO_ROOT }}",
     }
 
-    assert Parser(Path.cwd())._extract_secrets(content) == {"ROOT"}
+    assert Parser(Path.cwd())._extract_secrets(content) == {"ROOT", "ALSO_ROOT"}
 
 
 def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
