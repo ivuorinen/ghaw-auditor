@@ -14,12 +14,13 @@ from ghaw_auditor.models import (
     ActionDiff,
     ActionManifest,
     ActionRef,
+    ActionType,
     Violation,
     WorkflowDiff,
     WorkflowMeta,
 )
 from ghaw_auditor.parser import Parser
-from ghaw_auditor.policy import PolicyValidator
+from ghaw_auditor.policy import PolicyValidator, local_action_key
 from ghaw_auditor.resolver import Resolver
 from ghaw_auditor.scanner import Scanner
 
@@ -105,26 +106,78 @@ class AuditService:
         """Path relative to the scanned repository, as used for result keys."""
         return str(path.relative_to(self.scanner.repo_path))
 
+    def _parse_local_action(self, action_file: Path, parse_errors: dict[str, str]) -> ActionManifest | None:
+        """Parse one first-party action manifest, or record why it could not be.
+
+        A manifest that fails to parse goes into ``parse_errors`` because the
+        references inside it are then unverified; returning None alone would let
+        enforcement pass without them.
+        """
+        try:
+            return self.parser.parse_action(action_file)
+        except Exception as e:  # recorded as unverified, never dropped
+            rel_path = self._relative(action_file)
+            parse_errors[rel_path] = f"{type(e).__name__}: {e}"
+            logger.error(f"Failed to parse action {rel_path}: {e}")
+            return None
+
     def _parse_local_actions(self, action_files: list[Path], parse_errors: dict[str, str]) -> dict[str, ActionManifest]:
         """Parse every first-party action manifest, keyed by its directory.
 
         The key is the action directory relative to the repository in POSIX form
         (``.github/actions/setup``), which is what a workflow's ``uses: ./…``
         reference names. The policy validator follows these to check the actions
-        a local composite action runs; a manifest that fails to parse is recorded
-        in ``parse_errors`` because its nested references are then unverified.
+        a local composite action runs.
         """
         manifests: dict[str, ActionManifest] = {}
         for action_file in action_files:
-            rel_path = self._relative(action_file)
-            try:
-                manifest = self.parser.parse_action(action_file)
-            except Exception as e:  # recorded as unverified, never dropped
-                parse_errors[rel_path] = f"{type(e).__name__}: {e}"
-                logger.error(f"Failed to parse action {rel_path}: {e}")
-                continue
-            manifests[action_file.parent.relative_to(self.scanner.repo_path).as_posix()] = manifest
+            manifest = self._parse_local_action(action_file, parse_errors)
+            if manifest is not None:
+                manifests[action_file.parent.relative_to(self.scanner.repo_path).as_posix()] = manifest
         return manifests
+
+    def _add_referenced_local_actions(
+        self,
+        workflows: dict[str, WorkflowMeta],
+        manifests: dict[str, ActionManifest],
+        parse_errors: dict[str, str],
+    ) -> None:
+        """Parse the local actions the workflows use that discovery did not reach.
+
+        Discovery prunes ``Scanner.SKIP_DIRS`` (``build``, ``dist``, ``venv``, …)
+        to keep vendored manifests out of the inventory, but a workflow can still
+        run ``uses: ./build/setup``. With no manifest for it the validator could
+        not follow that composite, so a denied action inside it passed
+        ``--enforce``. References are followed transitively and stored under the
+        key the reference names; a path that resolves outside the repository is
+        never read. A referenced directory with no manifest stays unchecked.
+        """
+        repo = self.scanner.repo_path
+        pending = [
+            ref.path
+            for wf in workflows.values()
+            for ref in wf.actions_used
+            if ref.type == ActionType.LOCAL and ref.path
+        ]
+        seen = set(manifests)
+        while pending:
+            key = local_action_key(pending.pop())
+            if key in seen:
+                continue
+            seen.add(key)
+            directory = (repo / key).resolve()
+            if not directory.is_relative_to(repo):
+                continue
+            action_file = directory / "action.yml"
+            if not action_file.is_file():
+                action_file = directory / "action.yaml"
+            if not action_file.is_file():
+                continue
+            manifest = self._parse_local_action(action_file, parse_errors)
+            if manifest is None:
+                continue
+            manifests[key] = manifest
+            pending.extend(ref.path for ref in manifest.actions_used if ref.type == ActionType.LOCAL and ref.path)
 
     def scan(self, offline: bool = False) -> ScanResult:
         """Execute scan workflow and return results."""
@@ -145,6 +198,7 @@ class AuditService:
                 logger.error(f"Failed to parse workflow {rel_path}: {e}")
 
         local_actions = self._parse_local_actions(action_files, parse_errors)
+        self._add_referenced_local_actions(workflows, local_actions, parse_errors)
 
         all_actions = [action for workflow in workflows.values() for action in workflow.actions_used]
         unique_actions = self.analyzer.deduplicate_actions(all_actions)

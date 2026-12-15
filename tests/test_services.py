@@ -283,6 +283,57 @@ def test_scan_validates_actions_inside_local_composite(tmp_path: Path) -> None:
     assert result.parse_errors == {}
 
 
+def test_scan_follows_local_actions_in_pruned_directories(tmp_path: Path) -> None:
+    """`./build/setup` runs even though discovery skips `build`; what it runs is still checked."""
+    repo = _make(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: ./build/setup\n      - uses: ./build/setup/\n"
+                "      - uses: ./missing\n      - uses: ./../outside\n"
+            ),
+            "build/setup/action.yml": (
+                "name: setup\nruns:\n  using: composite\n  steps:\n"
+                f"    - uses: evil/action@{'a' * 40}\n    - uses: ./dist/inner\n"
+            ),
+            "dist/inner/action.yaml": (
+                f"name: inner\nruns:\n  using: composite\n  steps:\n    - uses: evil/other@{'a' * 40}\n"
+            ),
+        },
+    )
+    _make(
+        tmp_path / "outside", {"action.yml": "name: x\nruns:\n  using: composite\n  steps:\n    - uses: evil/out@v1\n"}
+    )
+
+    result = _service(repo, Policy(denied_actions=["evil/*"])).scan(offline=True)
+
+    assert sorted(v["message"] for v in result.violations) == [
+        "Action evil/action is denied by policy (via ./build/setup)",
+        "Action evil/other is denied by policy (via ./dist/inner)",
+    ]
+    assert result.parse_errors == {}
+    assert result.action_count == 0  # pruned directories stay out of the inventory
+
+
+def test_scan_records_unparseable_referenced_local_action(tmp_path: Path) -> None:
+    """A referenced manifest in a pruned directory that fails to parse is unverified, not skipped."""
+    _make(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - uses: ./build/broken\n"
+            ),
+            "build/broken/action.yml": "",
+        },
+    )
+
+    result = _service(tmp_path).scan(offline=True)
+
+    assert list(result.parse_errors) == ["build/broken/action.yml"]
+
+
 def test_scan_records_unparseable_local_action(tmp_path: Path) -> None:
     """A local action that cannot be parsed leaves its nested references unverified."""
     _make(tmp_path, {"broken/action.yml": ""})
