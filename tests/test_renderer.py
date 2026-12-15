@@ -920,6 +920,16 @@ def test_markdown_report_separates_blocks_with_one_blank_line(tmp_path: Path) ->
     assert {"## Unresolved Actions", "## Policy Violations", "### Secrets", "### Containers"} <= set(lines)
 
 
+def test_empty_count_subsections_keep_one_blank_line(tmp_path: Path) -> None:
+    """No runners (every job calls a reusable workflow) and no triggers read "None", not a double blank line."""
+    Renderer(tmp_path).render_markdown({}, {}, [], {"triggers": {}, "runners": {}})
+
+    report = (tmp_path / "report.md").read_text()
+    assert "\n\n\n" not in report
+    assert "### Triggers\n\nNone\n\n" in report
+    assert "### Runners\n\nNone\n" in report
+
+
 def test_markdown_report_declares_exactly_the_html_it_writes(tmp_path: Path) -> None:
     """The first line allows the HTML elements the report writes, and no others (markdownlint MD033).
 

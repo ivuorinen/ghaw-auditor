@@ -166,10 +166,18 @@ class Renderer:
 
     @staticmethod
     def _write_counts(f: TextIO, title: str, counts: dict[str, int]) -> None:
-        """Write a subsection listing each name with its count, sorted by name."""
+        """Write a subsection listing each name with its count, sorted by name.
+
+        An empty mapping is written as "None". It happens when every job calls a
+        reusable workflow (no runners) or no workflow was found, and the heading's
+        blank line followed by the closing one left two in a row (markdownlint
+        MD012).
+        """
         f.write(f"### {title}\n\n")
         for name, count in sorted(counts.items()):
             f.write(f"- {code(name)}: {count}\n")
+        if not counts:
+            f.write("None\n")
         f.write("\n")
 
     @staticmethod
