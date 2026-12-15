@@ -10,6 +10,7 @@ from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.constructor import SafeConstructor
+from ruamel.yaml.nodes import MappingNode, Node
 
 from ghaw_auditor.models import (
     ActionInput,
@@ -83,10 +84,23 @@ class _GitHubConstructor(SafeConstructor):
     ``date`` and failed every string field: a workflow with
     `env: {RELEASE: 2024-01-01}` was reported as unparseable and never checked,
     though GitHub reads the value as the string it is.
+
+    GitHub ignores a tag on a collection, so `steps: !!pairs [uses: x/y@main]`
+    runs as an ordinary list of steps. ruamel built `!!pairs` as tuples,
+    `!!omap` as one mapping and `!!set` as a set, and the workflow was reported
+    as unparseable.
     """
+
+    def construct_by_node_kind(self, node: Node) -> Any:
+        """Build a tagged collection from its node kind, ignoring the tag."""
+        if isinstance(node, MappingNode):
+            return self.construct_yaml_map(node)
+        return self.construct_yaml_seq(node)
 
 
 _GitHubConstructor.add_constructor("tag:yaml.org,2002:timestamp", SafeConstructor.construct_yaml_str)
+for _tag in ("omap", "pairs", "set"):
+    _GitHubConstructor.add_constructor(f"tag:yaml.org,2002:{_tag}", _GitHubConstructor.construct_by_node_kind)
 
 
 class Parser:

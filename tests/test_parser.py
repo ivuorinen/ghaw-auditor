@@ -913,6 +913,26 @@ def test_plain_dates_load_as_the_strings_github_reads(tmp_path: Path) -> None:
     assert workflow.jobs["j"].env_vars == {"AT": "2024-01-04T10:00:00Z"}
 
 
+@pytest.mark.parametrize("tag", ["!!pairs", "!!omap"])
+def test_tagged_step_lists_are_read_as_github_reads_them(tmp_path: Path, tag: str) -> None:
+    """GitHub ignores a collection's tag; a tagged step list still runs its actions."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(
+        f"on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps: {tag}\n"
+        "      - uses: evil/action@main\n      - run: echo ${{ secrets.HIDDEN }}\n"
+    )
+
+    job = Parser(tmp_path).parse_workflow(workflow_file).jobs["j"]
+
+    assert [(a.owner, a.repo, a.ref) for a in job.actions_used] == [("evil", "action", "main")]
+    assert job.secrets_used == {"HIDDEN"}
+
+
+def test_a_tagged_set_is_read_as_a_mapping() -> None:
+    """`!!set {A}` is a mapping of A to null to GitHub, not a Python set."""
+    assert Parser._load("env: !!set {A, B}\n") == {"env": {"A": None, "B": None}}
+
+
 def test_composite_action_records_step_references() -> None:
     """A composite action's step `uses:` are recorded so policy can follow them."""
     manifest = Parser(Path.cwd()).parse_action_content(
