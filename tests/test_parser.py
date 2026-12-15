@@ -991,6 +991,17 @@ def test_string_literals_in_expressions_are_not_secret_references() -> None:
     assert Parser(Path.cwd())._extract_secrets(content) == {"REAL", "ALSO", "*"}
 
 
+def test_only_the_root_secrets_context_counts() -> None:
+    """A property named `secrets` on another object (webhook data) is not the secrets context."""
+    content = {
+        "A": "${{ github.event.client_payload.secrets.TOKEN }}",
+        "B": "${{ github.event.client_payload.secrets['KEY'] }}",
+        "C": "${{ fromJSON(inputs.cfg).secrets.X || secrets.ROOT }}",
+    }
+
+    assert Parser(Path.cwd())._extract_secrets(content) == {"ROOT"}
+
+
 def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
     """Leftmost, non-overlapping, closed at the first `}}`; unclosed tails are dropped."""
     text = "${{}} a ${{ x ${{ secrets.A }} b ${{ secrets.B }}} c ${{ unclosed"

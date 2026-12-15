@@ -37,10 +37,12 @@ logger = logging.getLogger(__name__)
 # `'secrets.FAKE'` or `'toJSON(secrets)'` is never read as a reference; matching
 # each pattern over the raw body recorded both. The index form `secrets['NAME']`
 # is the first alternative, so its quoted name is taken before a literal can be.
+# `(?<![\w.])` keeps to the root `secrets` context: `\b` also matched after a dot,
+# so `github.event.client_payload.secrets.TOKEN` counted as a secret named TOKEN.
 _SECRET_TOKEN_RE = re.compile(
-    r"\bsecrets\s*\[\s*['\"](?P<indexed>[^'\"]+)['\"]\s*\]"
+    r"(?<![\w.])secrets\s*\[\s*['\"](?P<indexed>[^'\"]+)['\"]\s*\]"
     r"|'(?:[^']|'')*'"
-    r"|\bsecrets\s*\.\s*(?P<dotted>\w+)"
+    r"|(?<![\w.])secrets\s*\.\s*(?P<dotted>\w+)"
     r"|(?P<all>\b(?i:tojson)\s*\(\s*secrets\s*\))"
 )
 
