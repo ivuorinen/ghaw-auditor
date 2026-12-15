@@ -4,6 +4,7 @@ import sqlite3
 import stat
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -102,7 +103,8 @@ def test_cache_never_deserializes_stored_bytes(tmp_path: Path) -> None:
     """
     cache = Cache(tmp_path / "cache")
     payload = "cos\nsystem\n(S'echo pwned'\ntR."
-    with sqlite3.connect(tmp_path / "cache" / "cache.sqlite3") as db:
+    # A connection's `with` block only commits; closing() is what closes it.
+    with closing(sqlite3.connect(tmp_path / "cache" / "cache.sqlite3")) as db, db:
         db.execute("INSERT INTO cache VALUES (?, ?, ?)", ("planted", payload, time.time() + 60))
 
     assert cache.get("planted") == payload

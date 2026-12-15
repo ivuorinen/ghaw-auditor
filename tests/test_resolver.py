@@ -1,7 +1,7 @@
 """Tests for resolver with mocked API."""
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
@@ -31,9 +31,11 @@ runs:
 
 
 @pytest.fixture
-def temp_cache(tmp_path: Path) -> Cache:
-    """Create temporary cache."""
-    return Cache(tmp_path / "cache")
+def temp_cache(tmp_path: Path) -> Iterator[Cache]:
+    """Create a temporary cache and close its database after the test."""
+    cache = Cache(tmp_path / "cache")
+    yield cache
+    cache.close()
 
 
 def test_resolver_initialization(mock_github_client: Mock, temp_cache: Cache, tmp_path: Path) -> None:
