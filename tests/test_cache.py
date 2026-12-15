@@ -109,6 +109,19 @@ def test_cache_never_deserializes_stored_bytes(tmp_path: Path) -> None:
     cache.close()
 
 
+def test_expired_rows_are_deleted_when_the_cache_opens(tmp_path: Path) -> None:
+    """Superseded entries are removed, not only hidden, so the file stops growing with every scan."""
+    cache = Cache(tmp_path / "cache")
+    cache.set("superseded", "old manifest", ttl=-1)
+    cache.set("current", "new manifest")
+    cache.close()
+
+    reopened = Cache(tmp_path / "cache")
+
+    assert [row[0] for row in reopened._db.execute("SELECT key FROM cache")] == ["current"]
+    reopened.close()
+
+
 def test_cache_is_safe_across_threads(tmp_path: Path) -> None:
     """The resolver shares one Cache across worker threads."""
     cache = Cache(tmp_path / "cache")

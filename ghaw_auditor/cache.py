@@ -28,7 +28,14 @@ class Cache:
     """
 
     def __init__(self, cache_dir: str | Path | None = None, ttl: int = 3600) -> None:
-        """Open (creating if needed) the cache database in cache_dir."""
+        """Open (creating if needed) the cache database in cache_dir.
+
+        Expired rows are deleted on open. A resolved SHA is part of each manifest
+        key, so every new release of an action adds rows while the superseded
+        ones only expire and are never read again; diskcache culled them during
+        writes, and without this the file grew with every scan. Once per run is
+        enough for a CLI, and the table is small enough to scan without an index.
+        """
         self.cache_dir = Path(cache_dir) if cache_dir is not None else Path(user_cache_dir("ghaw-auditor"))
         self.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ttl = ttl
@@ -38,6 +45,7 @@ class Cache:
             self._db.execute(
                 "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires REAL NOT NULL)"
             )
+            self._db.execute("DELETE FROM cache WHERE expires <= ?", (time.time(),))
 
     def get(self, key: str) -> str | None:
         """Return the cached string for key, or None when absent or expired."""
