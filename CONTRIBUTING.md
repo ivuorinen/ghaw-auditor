@@ -4,13 +4,17 @@
 
 ```bash
 uv sync --extra dev
+uv tool install pre-commit==4.7.0
 pre-commit install
 ```
 
 `uv sync --extra dev` installs the project (editable) plus pytest, mypy and
-ruff; plain `uv sync` removes them again. `pre-commit install` enables the
-formatting, Markdown/YAML lint, workflow lint, checkov, gitleaks and
-EditorConfig hooks that run on every commit.
+ruff; plain `uv sync` removes them again. pre-commit is not in the dev extra:
+`uv tool install` puts the version CI runs on your `PATH`. Install it as a
+tool rather than through `uvx`, because the git hook records the interpreter
+it was installed with and `uv cache clean` deletes `uvx` environments.
+`pre-commit install` enables the formatting, Markdown/YAML lint, workflow lint,
+checkov, gitleaks and EditorConfig hooks that run on every commit.
 
 ## Development
 
