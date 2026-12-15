@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import posixpath
 import re
 from fnmatch import fnmatchcase
 
@@ -45,9 +46,13 @@ def local_action_key(path: str) -> str:
     Accepts the forms GitHub accepts — a directory with or without a trailing
     slash, or a path ending in action.yml/action.yaml — and returns the action
     directory relative to the repository root, `.` for the root itself.
+
+    `.` and `..` components are collapsed: the runner resolves the path on the
+    filesystem, so `./.github/actions/./outer` runs the `.github/actions/outer`
+    composite, and a key that kept the dot found no manifest and left that
+    composite's actions unchecked.
     """
-    key = path[2:] if path.startswith("./") else path
-    key = key.rstrip("/")
+    key = posixpath.normpath(path)
     head, _, tail = key.rpartition("/")
     if tail in ("action.yml", "action.yaml"):
         key = head

@@ -507,6 +507,9 @@ def test_allowed_actions_pattern_ignores_case() -> None:
         ("./.github/actions/setup/action.yaml", ".github/actions/setup"),
         ("./action.yml", "."),
         ("./", "."),
+        ("./.github/actions/./setup", ".github/actions/setup"),
+        ("./.github//actions/setup/", ".github/actions/setup"),
+        ("./tools/../.github/actions/setup/action.yml", ".github/actions/setup"),
     ],
 )
 def test_local_action_key_normalises_the_forms_github_accepts(path: str, key: str) -> None:
@@ -540,6 +543,20 @@ def test_actions_inside_local_composites_are_checked_transitively() -> None:
             "Action other/thing is not pinned to SHA: v1 (via ./.github/actions/inner)",
         ]
     )
+
+
+def test_dotted_spelling_of_a_composite_is_still_checked() -> None:
+    """`./.github/actions/./outer` runs the same composite, so its denied action is still found."""
+    outer = ActionManifest(name="outer", is_composite=True, actions_used=[_github("evil", "action", "a" * 40)])
+    validator = PolicyValidator(Policy(denied_actions=["evil/*"]))
+
+    violations = validator.validate(
+        {"w.yml": _read_only_workflow(_local("./.github/actions/./outer"))}, {".github/actions/outer": outer}
+    )
+
+    assert [v["message"] for v in violations] == [
+        "Action evil/action is denied by policy (via ./.github/actions/outer)"
+    ]
 
 
 def test_local_reference_without_parsed_manifest_adds_nothing() -> None:
