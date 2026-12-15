@@ -31,13 +31,30 @@ logger = logging.getLogger(__name__)
 # Secret references are found inside expression bodies, not by matching a whole
 # `${{ secrets.NAME }}`: that missed `secrets.A || github.token`, `secrets['A']`
 # and `toJSON(secrets)`, which exposes every secret.
-_EXPRESSION_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 _SECRET_REF_RE = re.compile(r"\bsecrets\s*(?:\.\s*(\w+)|\[\s*['\"]([^'\"]+)['\"]\s*\])")
 _ALL_SECRETS_RE = re.compile(r"\btoJSON\s*\(\s*secrets\s*\)", re.IGNORECASE)
 
 # Recorded in `secrets_used` when an expression serialises the whole secrets
 # context (`toJSON(secrets)`): every secret is exposed, not a named one.
 ALL_SECRETS = "*"
+
+
+def _expressions(text: str) -> Iterator[str]:
+    """Yield the body of every `${{ … }}` expression in text, left to right.
+
+    A `str.find` scan instead of `findall(r"\\$\\{\\{(.*?)\\}\\}")`: the lazy
+    regex retried from every unclosed `${{` and rescanned the rest of the string
+    each time, so a 64 KB scalar of unclosed openings took about 15 s, before
+    the workflow was even validated. When no `}}` follows an opening, none
+    follows a later one either, so the scan stops there and stays linear.
+    """
+    start = text.find("${{")
+    while start != -1:
+        end = text.find("}}", start + 3)
+        if end == -1:
+            return
+        yield text[start + 3 : end]
+        start = text.find("${{", end + 2)
 
 
 class Parser:
@@ -397,7 +414,7 @@ class Parser:
         """
         found: set[str] = set()
         for text in self._iter_strings(content):
-            for expression in _EXPRESSION_RE.findall(text):
+            for expression in _expressions(text):
                 found.update(dotted or indexed for dotted, indexed in _SECRET_REF_RE.findall(expression))
                 if _ALL_SECRETS_RE.search(expression):
                     found.add(ALL_SECRETS)

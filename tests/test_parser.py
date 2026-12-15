@@ -1,5 +1,6 @@
 """Tests for parser module."""
 
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ghaw_auditor.models import ActionType, PermissionLevel, WorkflowMeta
-from ghaw_auditor.parser import Parser
+from ghaw_auditor.parser import Parser, _expressions
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -974,6 +975,21 @@ def test_secret_extraction_covers_every_expression_form(tmp_path: Path) -> None:
     workflow = Parser(tmp_path).parse_workflow(workflow_file)
 
     assert workflow.secrets_used == {"TOP_LEVEL", "DEPLOY_KEY", "NPM_TOKEN", "IN_LIST", "*"}
+
+
+def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
+    """Leftmost, non-overlapping, closed at the first `}}`; unclosed tails are dropped."""
+    text = "${{}} a ${{ x ${{ secrets.A }} b ${{ secrets.B }}} c ${{ unclosed"
+
+    assert list(_expressions(text)) == ["", " x ${{ secrets.A ", " secrets.B "]
+
+
+def test_unclosed_expressions_are_scanned_in_linear_time() -> None:
+    """300 KB of unclosed `${{` returns at once; the lazy regex was quadratic (~15 s at 64 KB)."""
+    started = time.perf_counter()
+
+    assert Parser(Path.cwd())._extract_secrets("${{" * 100_000) == set()
+    assert time.perf_counter() - started < 1.0
 
 
 @pytest.mark.parametrize("scope", ["attestations", "discussions", "models"])
