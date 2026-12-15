@@ -62,7 +62,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One file can no longer abort the scan.** A `!!binary` value that is not
     UTF-8 failed report writing after every file had been parsed, so the run
     exited 2 and lost every other file's results. GitHub refuses the tag, and so
-    does the parser now: the file is listed as unparsed.
+    does the parser now: the file is listed as unparsed. A recursive alias
+    (`l: &l [*l]`) and an integer too long to write as text did the same; both
+    are refused too.
+- **YAML aliases expand only as far as GitHub allows.** An alias loads as a
+    shared object and is copied wherever the value is written out, so 841 bytes
+    of `aN: &aN [*aPrev, *aPrev]` wrote a 1 GB `workflows.json` in 13 s. A
+    document that expands past 50,000 nodes or 5,242,880 characters, the limits
+    of GitHub's own workflow parser, is listed as unparsed.
 - **Actions inside local composite actions are checked.** The action-level rules
     follow `uses: ./…` into composite actions, transitively; wrapping a denied or
     unpinned action in one bypassed every rule.

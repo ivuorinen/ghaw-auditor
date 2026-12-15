@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
+import sys
+from collections.abc import Iterable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +109,65 @@ _GitHubConstructor.add_constructor("tag:yaml.org,2002:binary", SafeConstructor.c
 for _tag in ("omap", "pairs", "set"):
     _GitHubConstructor.add_constructor(f"tag:yaml.org,2002:{_tag}", _GitHubConstructor.construct_by_node_kind)
 
+# GitHub's limits on a parsed document, from actions/runner's workflow parser:
+# YamlObjectReader stops after 50,000 nodes and counts again the nodes an alias
+# replays, and ParseOptions.MaxResultSize caps the result at 10 MB, two bytes a
+# character. ruamel loads an alias as the same object, so
+# `aN: &aN [*aPrev, *aPrev]` loads at once and doubles at every level wherever
+# the value is written out: 841 bytes wrote a 1 GB workflows.json.
+_MAX_YAML_NODES = 50_000
+_MAX_YAML_CHARACTERS = 10 * 1024 * 1024 // 2
+
+
+def _expanded_size(value: Any, sizes: dict[int, tuple[int, int]], open_ids: set[int]) -> tuple[int, int]:
+    """Return the nodes and characters of value with every alias written out.
+
+    Nodes are counted as GitHub's reader counts them: one for a scalar, two
+    (start and end) for a collection. Each object is measured once, by
+    identity, so the walk is linear in the loaded document however far its
+    aliases expand. A collection met again while it is still being measured
+    contains itself, and its expansion never ends.
+    """
+    key = id(value)
+    if key in sizes:
+        return sizes[key]
+    if key in open_ids:
+        raise ValueError("a YAML alias refers to a collection that contains it; not read")
+    children: Iterable[Any]
+    if isinstance(value, dict):
+        children = chain(value, value.values())
+    elif isinstance(value, list | tuple):  # a tuple is a sequence used as a mapping key
+        children = value
+    else:
+        try:
+            text = value if isinstance(value, str) else str(value)
+        except ValueError:  # an int past sys.get_int_max_str_digits(); no report can hold it
+            raise ValueError(f"an integer has more than {sys.get_int_max_str_digits()} digits; not read") from None
+        sizes[key] = (1, len(text))
+        return sizes[key]
+    open_ids.add(key)
+    nodes, characters = 2, 0
+    for child in children:
+        child_nodes, child_characters = _expanded_size(child, sizes, open_ids)
+        nodes += child_nodes
+        characters += child_characters
+    open_ids.remove(key)
+    sizes[key] = (nodes, characters)
+    return sizes[key]
+
+
+def _check_expansion(data: Any) -> None:
+    """Refuse a document that GitHub would not read once its aliases are written out.
+
+    A recursive alias (`l: &l [*l]`) never finishes expanding; it crashed the
+    report writer with "Circular reference detected" and aborted the scan.
+    """
+    nodes, characters = _expanded_size(data, {}, set())
+    if nodes > _MAX_YAML_NODES:
+        raise ValueError(f"the document expands past GitHub's limit of {_MAX_YAML_NODES:,} YAML nodes; not read")
+    if characters > _MAX_YAML_CHARACTERS:
+        raise ValueError(f"the document expands past GitHub's limit of {_MAX_YAML_CHARACTERS:,} characters; not read")
+
 
 class Parser:
     """Parse workflow and action YAML files."""
@@ -127,11 +188,14 @@ class Parser:
         ruamel's ``YAML`` instance keeps reader/scanner/parser state while
         loading, and the resolver calls this parser from worker threads; a shared
         instance made concurrent parses fail or return another document's data.
-        Values are built by :class:`_GitHubConstructor`.
+        Values are built by :class:`_GitHubConstructor`, and a document that
+        expands past GitHub's limits is refused before anything walks it.
         """
         yaml = YAML(typ="safe")
         yaml.Constructor = _GitHubConstructor
-        return yaml.load(content)
+        data = yaml.load(content)
+        _check_expansion(data)
+        return data
 
     def _read(self, path: Path) -> str:
         """Read a file of the repository, refusing one that resolves outside it.
@@ -462,26 +526,17 @@ class Parser:
         )
 
     @classmethod
-    def _iter_strings(cls, value: Any, seen: set[int] | None = None) -> Iterator[str]:
+    def _iter_strings(cls, value: Any) -> Iterator[str]:
         """Yield every string value in parsed YAML (mapping keys are not expressions).
 
-        Each mapping and list is walked once, by identity. A YAML alias loads as
-        the same object, so `aN: &aN [*aPrev, *aPrev]` doubles the paths to every
-        leaf at each level, and walking every path took exponential time on a few
-        hundred bytes before `WorkflowMeta` could reject the value. A container
-        seen before cannot yield a string its first walk did not.
+        Every path is walked, aliases included: :meth:`_load` refuses a document
+        that expands past GitHub's node limit, so the walk is bounded.
         """
         if isinstance(value, str):
             yield value
-            return
-        if not isinstance(value, dict | list):
-            return
-        seen = set() if seen is None else seen
-        if id(value) in seen:
-            return
-        seen.add(id(value))
-        for item in value.values() if isinstance(value, dict) else value:
-            yield from cls._iter_strings(item, seen)
+        elif isinstance(value, dict | list):
+            for item in value.values() if isinstance(value, dict) else value:
+                yield from cls._iter_strings(item)
 
     def _extract_secrets(self, content: Any) -> set[str]:
         """Collect secret names referenced in any `${{ … }}` expression in content.

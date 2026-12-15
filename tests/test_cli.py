@@ -864,7 +864,14 @@ def test_scan_enforce_fails_when_a_workflow_cannot_be_parsed(tmp_path: Path) -> 
     assert "could not be verified" in _flat(result.output)
 
 
-@pytest.mark.parametrize("matrix", [pytest.param("x: [!!binary /w==]", id="non-utf8-binary")])
+@pytest.mark.parametrize(
+    "matrix",
+    [
+        pytest.param("x: [!!binary /w==]", id="non-utf8-binary"),
+        pytest.param("x: &l [*l]", id="recursive-alias"),
+        pytest.param("x: [0x" + "F" * 5000 + "]", id="integer-too-long-to-write"),
+    ],
+)
 def test_a_value_the_report_cannot_write_fails_only_its_own_file(tmp_path: Path, matrix: str) -> None:
     """Such a workflow is listed as unparsed; the scan still reports every other file."""
     job = "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"

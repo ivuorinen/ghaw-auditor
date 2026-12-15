@@ -9,7 +9,7 @@ import pytest
 from ruamel.yaml.constructor import ConstructorError
 
 from ghaw_auditor.models import ActionType, PermissionLevel, WorkflowMeta
-from ghaw_auditor.parser import Parser, _expressions
+from ghaw_auditor.parser import Parser, _check_expansion, _expressions
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -1056,14 +1056,62 @@ def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
     assert list(_expressions(text)) == ["", " x ${{ secrets.A ", " secrets.B "]
 
 
-def test_aliased_collections_are_walked_once() -> None:
-    """30 levels of `aN: &aN [*aPrev, *aPrev]` is 2**30 paths to one leaf; each list is walked once."""
-    lines = ["a0: &a0 ['${{ secrets.DEEP }}']"] + [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, 31)]
-    data = Parser._load("\n".join(lines))
+def test_aliases_that_expand_past_githubs_node_limit_are_refused() -> None:
+    """Each level of `aN: &aN [*aPrev, *aPrev]` doubles; 841 bytes wrote a 1 GB workflows.json."""
+    lines = ["a0: &a0 [x]"] + [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, 31)]
     started = time.perf_counter()
 
-    assert Parser(Path.cwd())._extract_secrets(data) == {"DEEP"}
+    with pytest.raises(ValueError, match="limit of 50,000 YAML nodes"):
+        Parser._load("\n".join(lines))
     assert time.perf_counter() - started < 1.0
+
+
+def test_a_long_scalar_aliased_past_githubs_size_limit_is_refused() -> None:
+    """5,300 aliases of a 1,000-character string are 5.3 MB of text from 22 KB of YAML."""
+    document = "s: &s " + "x" * 1000 + "\nl: [" + ", ".join(["*s"] * 5300) + "]\n"
+
+    with pytest.raises(ValueError, match="limit of 5,242,880 characters"):
+        Parser._load(document)
+
+
+@pytest.mark.parametrize("document", ["l: &l [*l]\n", "m: &m {self: *m}\n"])
+def test_a_recursive_alias_is_refused(document: str) -> None:
+    """It never finishes expanding; the report writer crashed on it and aborted the scan."""
+    with pytest.raises(ValueError, match="refers to a collection that contains it"):
+        Parser._load(document)
+
+
+def test_an_integer_too_long_to_write_is_refused() -> None:
+    """Python reads a hex integer of any length but cannot write past 4300 digits as text."""
+    with pytest.raises(ValueError, match="digits; not read"):
+        Parser._load("i: 0x" + "F" * 5000 + "\n")
+
+
+def test_githubs_limits_are_inclusive() -> None:
+    """A document at a limit loads; one more node or character is refused."""
+    # {"l": [...]} is two nodes for the mapping, one for its key and two for the list.
+    _check_expansion({"l": ["x"] * 49_995})
+    with pytest.raises(ValueError, match="YAML nodes"):
+        _check_expansion({"l": ["x"] * 49_996})
+    # The key "l" is one character; 5,120 items of 1,024 make 5 MiB more.
+    _check_expansion({"l": ["x" * 1024] * 5119 + ["x" * 1023]})
+    with pytest.raises(ValueError, match="characters"):
+        _check_expansion({"l": ["x" * 1024] * 5120})
+
+
+def test_a_sequence_used_as_a_key_counts_its_items() -> None:
+    """ruamel loads `? [a, b]` as a tuple key; its items are written out like a list's."""
+    # The mapping is two nodes, the value one, the tuple two plus its items.
+    _check_expansion({("x",) * 49_995: "v"})
+    with pytest.raises(ValueError, match="YAML nodes"):
+        _check_expansion({("x",) * 49_996: "v"})
+
+
+def test_anchors_within_githubs_limits_load() -> None:
+    """Reusing an anchor is valid workflow YAML; only its expansion is bounded."""
+    data = Parser._load("d: &d {runs-on: x}\na: *d\nb: *d\n")
+
+    assert data["a"] == data["b"] == {"runs-on": "x"}
 
 
 def test_unclosed_expressions_are_scanned_in_linear_time() -> None:
