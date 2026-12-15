@@ -312,7 +312,8 @@ def test_scan_follows_local_actions_in_pruned_directories(tmp_path: Path) -> Non
         "Action evil/action is denied by policy (via ./build/setup)",
         "Action evil/other is denied by policy (via ./dist/inner)",
     ]
-    assert result.parse_errors == {}
+    # `./../outside` is refused unread and left unverified; `./missing` has no manifest to check.
+    assert result.parse_errors == {"../outside": "action directory resolves outside the repository; not read"}
     assert result.action_count == 0  # pruned directories stay out of the inventory
 
 
@@ -350,8 +351,8 @@ def test_scan_never_reads_files_symlinked_outside_the_repository(tmp_path: Path)
         tmp_path / "repo",
         {
             ".github/workflows/ci.yml": (
-                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
-                "    steps:\n      - uses: ./build/linked\n      - uses: ./.github/actions/inside\n"
+                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - uses: ./build/linked\n      - uses: ./build/dirlink\n      - uses: ./.github/actions/inside\n"
             ),
             ".github/actions/real/action.yml": "name: real\nruns:\n  using: composite\n  steps: []\n",
         },
@@ -359,6 +360,8 @@ def test_scan_never_reads_files_symlinked_outside_the_repository(tmp_path: Path)
     for link in (".github/workflows/linked.yml", ".github/actions/linked/action.yml", "build/linked/action.yml"):
         (repo / link).parent.mkdir(parents=True, exist_ok=True)
         (repo / link).symlink_to(outside)
+    outside_dir = _make(tmp_path / "outside-action", {"action.yml": outside.read_text()})
+    (repo / "build/dirlink").symlink_to(outside_dir, target_is_directory=True)
     (repo / ".github/actions/inside").mkdir()
     (repo / ".github/actions/inside/action.yml").symlink_to(repo / ".github/actions/real/action.yml")
 
@@ -367,6 +370,7 @@ def test_scan_never_reads_files_symlinked_outside_the_repository(tmp_path: Path)
     assert sorted(result.parse_errors) == [
         ".github/actions/linked/action.yml",
         ".github/workflows/linked.yml",
+        "build/dirlink",
         "build/linked/action.yml",
     ]
     assert all("resolves outside the repository" in reason for reason in result.parse_errors.values())

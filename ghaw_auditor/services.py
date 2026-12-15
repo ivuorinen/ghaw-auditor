@@ -150,7 +150,8 @@ class AuditService:
         not follow that composite, so a denied action inside it passed
         ``--enforce``. References are followed transitively and stored under the
         key the reference names; a path that resolves outside the repository is
-        never read. A referenced directory with no manifest stays unchecked.
+        never read and is recorded as unverified. A referenced directory inside
+        the repository with no manifest stays unchecked.
 
         Every reached composite is expanded, discovered or not: discovery found
         `.github/actions/outer`, but its `./build/inner` was never queued while
@@ -176,10 +177,18 @@ class AuditService:
             pending.extend(ref.path for ref in manifest.actions_used if ref.type == ActionType.LOCAL and ref.path)
 
     def _load_local_action(self, key: str, parse_errors: dict[str, str]) -> ActionManifest | None:
-        """Parse the manifest in the action directory key names, if it is in the repository."""
+        """Parse the manifest in the action directory key names, if it is in the repository.
+
+        A directory that resolves outside the repository (`./../x`, or a
+        directory symlink out of the checkout) is refused and recorded under
+        the reference: skipping it silently let the validator skip whatever
+        that action runs, so an otherwise clean `--enforce` scan passed, while
+        an `action.yml` symlinked out of the checkout already failed it.
+        """
         repo = self.scanner.repo_path
         directory = (repo / key).resolve()
         if not directory.is_relative_to(repo):
+            parse_errors[key] = "action directory resolves outside the repository; not read"
             return None
         action_file = directory / "action.yml"
         if not action_file.is_file():
