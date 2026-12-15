@@ -151,33 +151,42 @@ class AuditService:
         ``--enforce``. References are followed transitively and stored under the
         key the reference names; a path that resolves outside the repository is
         never read. A referenced directory with no manifest stays unchecked.
+
+        Every reached composite is expanded, discovered or not: discovery found
+        `.github/actions/outer`, but its `./build/inner` was never queued while
+        a manifest that was already known counted as done, so `outer` hid a
+        denied action again. ``expanded`` is what ends cycles, not ``manifests``.
         """
-        repo = self.scanner.repo_path
         pending = [
             ref.path
             for wf in workflows.values()
             for ref in wf.actions_used
             if ref.type == ActionType.LOCAL and ref.path
         ]
-        seen = set(manifests)
+        expanded: set[str] = set()
         while pending:
             key = local_action_key(pending.pop())
-            if key in seen:
+            if key in expanded:
                 continue
-            seen.add(key)
-            directory = (repo / key).resolve()
-            if not directory.is_relative_to(repo):
-                continue
-            action_file = directory / "action.yml"
-            if not action_file.is_file():
-                action_file = directory / "action.yaml"
-            if not action_file.is_file():
-                continue
-            manifest = self._parse_local_action(action_file, parse_errors)
+            expanded.add(key)
+            manifest = manifests.get(key) or self._load_local_action(key, parse_errors)
             if manifest is None:
                 continue
             manifests[key] = manifest
             pending.extend(ref.path for ref in manifest.actions_used if ref.type == ActionType.LOCAL and ref.path)
+
+    def _load_local_action(self, key: str, parse_errors: dict[str, str]) -> ActionManifest | None:
+        """Parse the manifest in the action directory key names, if it is in the repository."""
+        repo = self.scanner.repo_path
+        directory = (repo / key).resolve()
+        if not directory.is_relative_to(repo):
+            return None
+        action_file = directory / "action.yml"
+        if not action_file.is_file():
+            action_file = directory / "action.yaml"
+        if not action_file.is_file():
+            return None
+        return self._parse_local_action(action_file, parse_errors)
 
     def scan(self, offline: bool = False) -> ScanResult:
         """Execute scan workflow and return results."""

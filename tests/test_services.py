@@ -316,6 +316,32 @@ def test_scan_follows_local_actions_in_pruned_directories(tmp_path: Path) -> Non
     assert result.action_count == 0  # pruned directories stay out of the inventory
 
 
+def test_scan_follows_a_discovered_composite_into_a_pruned_directory(tmp_path: Path) -> None:
+    """`outer` is discovered, `./build/inner` it uses is not; the action inner runs is still checked."""
+    _make(
+        tmp_path,
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - uses: ./.github/actions/outer\n"
+            ),
+            ".github/actions/outer/action.yml": (
+                "name: outer\nruns:\n  using: composite\n  steps:\n    - uses: ./build/inner\n"
+            ),
+            "build/inner/action.yml": (
+                "name: inner\nruns:\n  using: composite\n  steps:\n    - uses: evil/action@main\n"
+            ),
+        },
+    )
+
+    result = _service(tmp_path, Policy(denied_actions=["evil/*"])).scan(offline=True)
+
+    assert sorted(v["message"] for v in result.violations) == [
+        "Action evil/action is denied by policy (via ./build/inner)",
+        "Action evil/action is not pinned to SHA: main (via ./build/inner)",
+    ]
+
+
 def test_scan_records_unparseable_referenced_local_action(tmp_path: Path) -> None:
     """A referenced manifest in a pruned directory that fails to parse is unverified, not skipped."""
     _make(
