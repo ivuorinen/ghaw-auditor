@@ -184,9 +184,18 @@ class AuditService:
         the reference: skipping it silently let the validator skip whatever
         that action runs, so an otherwise clean `--enforce` scan passed, while
         an `action.yml` symlinked out of the checkout already failed it.
+
+        A directory that cannot be resolved, such as a symlink to itself, is
+        recorded the same way: the error escaped `scan` and the run exited 2
+        without writing any report. ``Path.resolve`` raises ``RuntimeError`` for
+        a symlink loop before Python 3.13 and ``OSError`` from 3.13 on.
         """
         repo = self.scanner.repo_path
-        directory = (repo / key).resolve()
+        try:
+            directory = (repo / key).resolve()
+        except (OSError, RuntimeError):
+            parse_errors[key] = "action directory cannot be resolved (a symlink loop or unreadable path); not read"
+            return None
         if not directory.is_relative_to(repo):
             parse_errors[key] = "action directory resolves outside the repository; not read"
             return None

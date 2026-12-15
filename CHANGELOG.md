@@ -64,7 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     exited 2 and lost every other file's results. GitHub refuses the tag, and so
     does the parser now: the file is listed as unparsed. A recursive alias
     (`l: &l [*l]`) and an integer too long to write as text did the same; both
-    are refused too.
+    are refused too. A `uses: ./dir` whose directory is a symlink loop is
+    recorded as unverified instead of ending the scan.
 - **YAML aliases expand only as far as GitHub allows.** An alias loads as a
     shared object and is copied wherever the value is written out, so 841 bytes
     of `aN: &aN [*aPrev, *aPrev]` wrote a 1 GB `workflows.json` in 13 s. A

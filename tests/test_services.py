@@ -377,6 +377,27 @@ def test_scan_never_reads_files_symlinked_outside_the_repository(tmp_path: Path)
     assert not any("SECRET-MARKER" in reason for reason in result.parse_errors.values())
 
 
+def test_scan_records_a_referenced_action_directory_that_cannot_be_resolved(tmp_path: Path) -> None:
+    """A symlink to itself raised out of `scan`; it is unverified now, and every workflow is still scanned."""
+    job = "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+    repo = _make(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": job + "      - uses: ./build/loop\n",
+            ".github/workflows/ok.yml": job + "      - run: echo\n",
+        },
+    )
+    (repo / "build").mkdir()
+    (repo / "build/loop").symlink_to("loop")
+
+    result = _service(repo).scan(offline=True)
+
+    assert result.parse_errors == {
+        "build/loop": "action directory cannot be resolved (a symlink loop or unreadable path); not read"
+    }
+    assert sorted(result.workflows) == [".github/workflows/ci.yml", ".github/workflows/ok.yml"]
+
+
 def test_scan_records_unparseable_referenced_local_action(tmp_path: Path) -> None:
     """A referenced manifest in a pruned directory that fails to parse is unverified, not skipped."""
     _make(
