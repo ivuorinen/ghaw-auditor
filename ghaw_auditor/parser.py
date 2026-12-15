@@ -89,10 +89,24 @@ class Parser:
         """
         return YAML(typ="safe").load(content)
 
+    def _read(self, path: Path) -> str:
+        """Read a file of the repository, refusing one that resolves outside it.
+
+        Scanner paths are not resolved, so a workflow or action.yml symlinked
+        to a file outside the checkout was read like any other, and a YAML
+        error quoted a line of that file into parse_errors, the console and the
+        report. Symlinks that stay inside the repository are still followed.
+        The error names the repository path, never the target.
+        """
+        resolved = path.resolve()
+        if not resolved.is_relative_to(self.repo_path):
+            raise ValueError(f"{path.name} resolves outside the repository; not read")
+        with open(resolved, encoding="utf-8") as f:
+            return f.read()
+
     def parse_workflow(self, path: Path) -> WorkflowMeta:
         """Parse a workflow file."""
-        with open(path, encoding="utf-8") as f:
-            data = self._load(f.read())
+        data = self._load(self._read(path))
 
         if not data:
             raise ValueError(f"Empty workflow file: {path}")
@@ -446,8 +460,7 @@ class Parser:
 
     def parse_action(self, path: Path) -> ActionManifest:
         """Parse an action.yml file."""
-        with open(path, encoding="utf-8") as f:
-            content = f.read()
+        content = self._read(path)
 
         return self.parse_action_content(content, origin=str(path), default_name=path.parent.name)
 

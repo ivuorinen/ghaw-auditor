@@ -342,6 +342,37 @@ def test_scan_follows_a_discovered_composite_into_a_pruned_directory(tmp_path: P
     ]
 
 
+def test_scan_never_reads_files_symlinked_outside_the_repository(tmp_path: Path) -> None:
+    """A workflow or action.yml linked out of the checkout is unverified and unread; inside links still work."""
+    outside = tmp_path / "outside.yml"
+    outside.write_text("key: [unclosed SECRET-MARKER\n")  # a YAML error would quote this line
+    repo = _make(
+        tmp_path / "repo",
+        {
+            ".github/workflows/ci.yml": (
+                "on: push\npermissions: {contents: read}\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - uses: ./build/linked\n      - uses: ./.github/actions/inside\n"
+            ),
+            ".github/actions/real/action.yml": "name: real\nruns:\n  using: composite\n  steps: []\n",
+        },
+    )
+    for link in (".github/workflows/linked.yml", ".github/actions/linked/action.yml", "build/linked/action.yml"):
+        (repo / link).parent.mkdir(parents=True, exist_ok=True)
+        (repo / link).symlink_to(outside)
+    (repo / ".github/actions/inside").mkdir()
+    (repo / ".github/actions/inside/action.yml").symlink_to(repo / ".github/actions/real/action.yml")
+
+    result = _service(repo).scan(offline=True)
+
+    assert sorted(result.parse_errors) == [
+        ".github/actions/linked/action.yml",
+        ".github/workflows/linked.yml",
+        "build/linked/action.yml",
+    ]
+    assert all("resolves outside the repository" in reason for reason in result.parse_errors.values())
+    assert not any("SECRET-MARKER" in reason for reason in result.parse_errors.values())
+
+
 def test_scan_records_unparseable_referenced_local_action(tmp_path: Path) -> None:
     """A referenced manifest in a pruned directory that fails to parse is unverified, not skipped."""
     _make(
