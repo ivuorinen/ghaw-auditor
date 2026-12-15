@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import typer
@@ -20,6 +20,7 @@ from ghaw_auditor import __version__
 from ghaw_auditor.differ import Differ
 from ghaw_auditor.factory import AuditServiceFactory
 from ghaw_auditor.models import ActionType, Policy, Violation
+from ghaw_auditor.policy import SHA_RE
 from ghaw_auditor.renderer import Renderer
 from ghaw_auditor.services import DiffService, ScanResult
 
@@ -110,6 +111,13 @@ def _read_git_head(repo: Path) -> str | None:
     returns None. So does metadata that cannot be read or is not UTF-8: the SHA
     is optional, and a `UnicodeDecodeError` from a stray byte used to escape
     and stop `scan --write-baseline` with exit 2 before the baseline was written.
+
+    `.git` belongs to the repository under audit, and git did not necessarily
+    write it (an unpacked archive). The ref was joined onto `.git` unchecked,
+    so `ref: /etc/passwd` or `ref: ../../x` read that file into the baseline's
+    `commit_sha`. Only a ref under `refs/` with no `..` is read, the way git
+    itself only points HEAD under `refs/`, and only a full object id is
+    returned, so a symlinked ref file still cannot put other text there.
     """
     git_dir = repo / ".git"
     head = git_dir / "HEAD"
@@ -118,20 +126,31 @@ def _read_git_head(repo: Path) -> str | None:
     try:
         value = head.read_text(encoding="utf-8").strip()
         if not value.startswith("ref:"):
-            return value or None
+            return _object_id(value)
         ref = value.split(":", 1)[1].strip()
+        if not ref.startswith("refs/") or ".." in PurePosixPath(ref).parts:
+            return None
         ref_file = git_dir / ref
         if ref_file.is_file():
-            return ref_file.read_text(encoding="utf-8").strip() or None
+            return _object_id(ref_file.read_text(encoding="utf-8").strip())
         packed = git_dir / "packed-refs"
         if packed.is_file():
             for line in packed.read_text(encoding="utf-8").splitlines():
                 sha, _, name = line.partition(" ")
                 if name == ref:
-                    return sha
+                    return _object_id(sha)
     except (OSError, UnicodeError):
         return None
     return None
+
+
+def _object_id(value: str) -> str | None:
+    """Value when it is a full SHA-1 or SHA-256 object id, else None.
+
+    What _read_git_head returns is recorded in the baseline, so anything but
+    an object id, whatever file it came from, is dropped.
+    """
+    return value if SHA_RE.match(value) else None
 
 
 def _load_policy(policy_file: Path | None) -> Policy | None:

@@ -1039,6 +1039,31 @@ def test_read_git_head_reads_refs_without_running_git(tmp_path: Path) -> None:
     assert _read_git_head(tmp_path) == "e" * 40  # detached HEAD
 
 
+@pytest.mark.parametrize(
+    "head",
+    [
+        "ref: {outside}",  # absolute path out of .git
+        "ref: ../../secret",  # relative path out of .git
+        "ref: refs/../../../secret",  # under refs/ by prefix only
+        "ref: refs/heads/not-a-sha",  # inside .git, but the file holds no SHA
+        "not a sha",  # detached HEAD that is no object id
+    ],
+)
+def test_read_git_head_reads_only_object_ids_under_refs(tmp_path: Path, head: str) -> None:
+    """HEAD from the audited repository cannot make the baseline record another file's contents."""
+    from ghaw_auditor.cli import _read_git_head
+
+    secret = tmp_path / "secret"
+    secret.write_text("f" * 40 + "\n")  # SHA-shaped, so only the path check keeps it out
+    repo = tmp_path / "repo"
+    git = repo / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "refs" / "heads" / "not-a-sha").write_text("password=hunter2\n")
+    (git / "HEAD").write_text(head.format(outside=secret) + "\n")
+
+    assert _read_git_head(repo) is None
+
+
 @pytest.mark.parametrize("unreadable", ["HEAD", "refs/heads/main", "packed-refs"])
 def test_read_git_head_returns_none_for_metadata_that_is_not_utf8(tmp_path: Path, unreadable: str) -> None:
     """A stray non-UTF-8 byte in any of the three files means no SHA, not an exception."""

@@ -73,7 +73,7 @@ Full measured graph — every one of the 15 modules:
 
 | Module | Layer | Imports (in-package) |
 | --- | --- | --- |
-| `cli` | 0 | differ, factory, models, renderer, services |
+| `cli` | 0 | differ, factory, models, policy, renderer, services |
 | `factory` | 1 | analyzer, cache, github_client, models, parser, policy, resolver, scanner, services |
 | `services` | 2 | analyzer, differ, models, parser, policy, resolver, scanner |
 | `resolver` | 3 | cache, github_client, models, parser |
