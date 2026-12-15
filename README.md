@@ -292,7 +292,10 @@ patterns match case-insensitively, because GitHub resolves owner and repository
 names case-insensitively. `min_permissions` and `require_concurrency_on_pr` are
 workflow-level rules and have no per-action form.
 
-Without `--policy-file`, both `validate` and `scan` apply the defaults above.
+Without `--policy-file`, both `validate` and `scan` apply the built-in defaults:
+`min_permissions` and `require_pinned_actions` on, `forbid_branch_refs` and
+`require_concurrency_on_pr` off, and no allowed or denied actions. Pass
+`--policy-file` to apply a policy such as the example above.
 
 **Enforcement:**
 
