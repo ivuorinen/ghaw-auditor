@@ -956,13 +956,26 @@ def test_validate_and_inventory_reject_missing_repository() -> None:
         assert "Repository not found" in _flat(result.output)
 
 
-def test_scan_online_reports_resolved_count_and_unresolved_actions(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("extra", "skipped"),
+    [
+        # A docker image and a reusable workflow call have no manifest; neither counts as resolved.
+        (
+            "      - uses: docker://alpine:3.20\n  call:\n    uses: org/repo/.github/workflows/build.yml@v1\n",
+            "Skipped 2 docker or reusable workflow references (no action manifest to fetch)",
+        ),
+        ("", None),
+    ],
+)
+def test_scan_online_reports_resolved_count_and_unresolved_actions(
+    tmp_path: Path, extra: str, skipped: str | None
+) -> None:
     """An online scan says how many actions resolved and lists the rest with reasons."""
     repo = _write_repo(
         tmp_path / "repo",
         {
             ".github/workflows/ci.yml": _READ_ONLY + "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
-            "      - uses: actions/checkout@v4\n      - uses: broken/thing@v1\n"
+            "      - uses: actions/checkout@v4\n      - uses: broken/thing@v1\n" + extra
         },
     )
 
@@ -994,6 +1007,8 @@ def test_scan_online_reports_resolved_count_and_unresolved_actions(tmp_path: Pat
     assert result.exit_code == 0, result.output
     flat = _flat(result.output)
     assert "Resolved 1 of 2 unique actions" in flat
+    assert ("Skipped" in flat) is (skipped is not None)
+    assert skipped is None or skipped in flat
     assert "unresolved broken/thing@v1: ref lookup failed: HTTP 403 rate limited" in flat
     assert "broken/thing@v1" in (out / "unresolved.json").read_text()
     assert "## Unresolved Actions" in (out / "report.md").read_text()

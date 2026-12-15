@@ -19,7 +19,7 @@ from ruamel.yaml.error import YAMLError
 from ghaw_auditor import __version__
 from ghaw_auditor.differ import Differ
 from ghaw_auditor.factory import AuditServiceFactory
-from ghaw_auditor.models import Policy, Violation
+from ghaw_auditor.models import ActionType, Policy, Violation
 from ghaw_auditor.renderer import Renderer
 from ghaw_auditor.services import DiffService, ScanResult
 
@@ -35,6 +35,10 @@ log_console = Console(stderr=True)
 # Every value interpolated into console markup that comes from the scanned
 # repository (paths, refs, keys, messages) goes through rich.markup.escape: a
 # `[/x]` in a ref raised MarkupError and `[conceal]` hid output.
+
+# References the resolver fetches no action manifest for: a docker image has
+# none, and a reusable workflow call names a workflow, not an action.
+_NO_MANIFEST_TYPES = frozenset({ActionType.DOCKER, ActionType.REUSABLE_WORKFLOW})
 
 
 class FormatType(StrEnum):
@@ -208,12 +212,23 @@ def _report_parse_errors(parse_errors: dict[str, str]) -> None:
 
 
 def _print_scan_summary(result: ScanResult, offline: bool) -> None:
-    """Print counts, resolution coverage, violations and unparsed files for a scan."""
+    """Print counts, resolution coverage, violations and unparsed files for a scan.
+
+    "Resolved" counts the references whose manifest is in the inventory, out of
+    those that have one to fetch. It used to be every reference minus the
+    failures, so a docker image or a reusable workflow call, which the resolver
+    never fetches a manifest for and records no failure against, read as
+    resolved: one reusable workflow call printed "Resolved 1 of 1".
+    """
     console.print(f"Found {result.workflow_count} workflows and {result.action_count} actions")
     console.print(f"Found {result.unique_action_count} unique action references")
     if not offline:
-        resolvable = result.unique_action_count - len(result.unresolved_actions)
-        console.print(f"Resolved {resolvable} of {result.unique_action_count} unique actions")
+        refs = result.unique_actions.values()
+        resolvable = [ref for ref in refs if ref.type not in _NO_MANIFEST_TYPES]
+        resolved = sum(1 for ref in resolvable if ref.canonical_key() in result.actions)
+        console.print(f"Resolved {resolved} of {len(resolvable)} unique actions")
+        if skipped := len(refs) - len(resolvable):
+            console.print(f"Skipped {skipped} docker or reusable workflow references (no action manifest to fetch)")
         for key, reason in sorted(result.unresolved_actions.items()):
             console.print(f"  [yellow]unresolved[/yellow] {escape(key)}: {escape(reason)}")
 
