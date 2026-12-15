@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 
 from ghaw_auditor.cache import Cache
-from ghaw_auditor.github_client import GitHubClient
+from ghaw_auditor.github_client import GitHubClient, RateLimitError
 from ghaw_auditor.models import ActionManifest, ActionRef, ActionType
 from ghaw_auditor.parser import Parser
 
@@ -143,7 +143,10 @@ class Resolver:
             except httpx.HTTPStatusError as e:
                 if e.response.status_code == 404:
                     continue  # only a real 404 justifies trying the other extension
-                message = f"HTTP {e.response.status_code} fetching {file_path} for {action.owner}/{action.repo}"
+                if isinstance(e, RateLimitError):
+                    message = str(e)  # says rate limit; the status alone reads as access denied
+                else:
+                    message = f"HTTP {e.response.status_code} fetching {file_path} for {action.owner}/{action.repo}"
                 logger.error(message)
                 raise ManifestFetchError(message) from e
             except Exception as e:

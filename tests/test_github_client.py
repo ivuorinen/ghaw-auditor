@@ -11,6 +11,7 @@ import pytest
 from ghaw_auditor.github_client import (
     MAX_RATE_LIMIT_WAIT,
     GitHubClient,
+    RateLimitError,
     is_rate_limited,
     should_retry_http_error,
     wait_for_retry,
@@ -447,9 +448,10 @@ def test_rate_limited_403_is_logged_as_rate_limit(mock_client_class: Mock, caplo
     mock_client_class.return_value = mock_client
 
     client = GitHubClient()
-    with pytest.raises(httpx.HTTPStatusError):
+    # The raised error carries the classification too, so it reaches unresolved.json, not only the log.
+    with pytest.raises(RateLimitError, match=r"^GitHub API rate limit exceeded \(unauthenticated.*owner/repo@v1$"):
         client.get_ref_sha("owner", "repo", "v1")
-    with pytest.raises(httpx.HTTPStatusError):
+    with pytest.raises(RateLimitError, match=r"^GitHub API rate limit exceeded .*: owner/repo/action\.yml$"):
         client.get_file_content("owner", "repo", "action.yml", "v1")
 
     assert "GitHub API rate limit exceeded (unauthenticated: set GITHUB_TOKEN): owner/repo@v1" in caplog.text

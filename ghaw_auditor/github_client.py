@@ -22,6 +22,16 @@ MAX_RATE_LIMIT_WAIT = 60.0
 _exponential_wait = wait_exponential(multiplier=1, min=2, max=30)
 
 
+class RateLimitError(httpx.HTTPStatusError):
+    """An HTTPStatusError that GitHub rate limiting caused; its text says so.
+
+    httpx's own message names only the status and URL, so a 403 from a spent
+    quota read like a token-permission failure in ``unresolved.json`` and the
+    report, while the classification reached the log alone. As a subclass it
+    still carries the response the retry predicate and the wait read.
+    """
+
+
 def is_rate_limited(response: httpx.Response) -> bool:
     """True when a 403/429 is GitHub rate limiting rather than an auth failure.
 
@@ -133,7 +143,9 @@ class GitHubClient:
             if status_code == 404:
                 logger.error(f"Action not found: {owner}/{repo}@{ref}")
             elif is_rate_limited(e.response):
-                logger.error(self._rate_limit_message(f"{owner}/{repo}@{ref}"))
+                message = self._rate_limit_message(f"{owner}/{repo}@{ref}")
+                logger.error(message)
+                raise RateLimitError(message, request=e.request, response=e.response) from e
             elif status_code == 403:
                 logger.error(f"Access denied (check token permissions): {owner}/{repo}@{ref}")
             elif status_code == 401:
@@ -170,7 +182,9 @@ class GitHubClient:
             if status_code == 404:
                 logger.debug(f"File not found: {path}")
             elif is_rate_limited(e.response):
-                logger.error(self._rate_limit_message(f"{owner}/{repo}/{path}"))
+                message = self._rate_limit_message(f"{owner}/{repo}/{path}")
+                logger.error(message)
+                raise RateLimitError(message, request=e.request, response=e.response) from e
             elif status_code == 403:
                 logger.error(f"Access denied (check token permissions): {owner}/{repo}/{path}")
             elif status_code == 401:

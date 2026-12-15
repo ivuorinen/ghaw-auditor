@@ -668,6 +668,45 @@ def test_resolve_github_action_reports_missing_manifest_on_double_404(
     assert "manifest not found" in caplog.text.lower()
 
 
+def test_rate_limit_reason_reaches_last_failures(tmp_path: Path) -> None:
+    """A rate-limited ref or manifest lookup is recorded as a rate limit, not as a bare HTTP 403."""
+    import httpx
+
+    from ghaw_auditor.github_client import RateLimitError
+
+    request = httpx.Request("GET", "https://api.github.com/x")
+    response = httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, request=request)
+
+    def ref_sha(owner: str, repo: str, ref: str) -> str:
+        """Rate-limit the `o` owner's ref lookup; resolve every other ref."""
+        if owner == "o":
+            raise RateLimitError("GitHub API rate limit exceeded: o/r@v1", request=request, response=response)
+        return "b" * 40
+
+    client = Mock(
+        get_ref_sha=Mock(side_effect=ref_sha),
+        get_file_content=Mock(
+            side_effect=RateLimitError(
+                "GitHub API rate limit exceeded: p/q/action.yml", request=request, response=response
+            )
+        ),
+    )
+    cache = Mock(get=Mock(return_value=None), set=Mock(), make_key=Mock(side_effect=lambda *parts: ":".join(parts)))
+    resolver = Resolver(client, cache, tmp_path)
+
+    resolver.resolve_actions(
+        [
+            ActionRef(type=ActionType.GITHUB, owner="o", repo="r", ref="v1", source_file="w.yml"),
+            ActionRef(type=ActionType.GITHUB, owner="p", repo="q", ref="v1", source_file="w.yml"),
+        ]
+    )
+
+    assert resolver.last_failures == {
+        "o/r@v1": "ref lookup failed: GitHub API rate limit exceeded: o/r@v1",
+        "p/q@v1": "GitHub API rate limit exceeded: p/q/action.yml",
+    }
+
+
 class _InlineExecutor:
     """ThreadPoolExecutor stand-in that runs each task inside submit.
 
