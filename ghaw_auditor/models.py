@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -70,6 +70,10 @@ class ActionManifest(BaseModel):
     is_composite: bool = False
     is_docker: bool = False
     is_javascript: bool = False
+    # `uses:` references of a composite action's steps. Policy follows these from
+    # a workflow's local `uses: ./…` so wrapping an action in a composite does not
+    # take it out of reach of the pinning and allow/deny rules.
+    actions_used: list[ActionRef] = Field(default_factory=list)
 
 
 class PermissionLevel(StrEnum):
@@ -81,14 +85,21 @@ class PermissionLevel(StrEnum):
 
 
 class Permissions(BaseModel):
-    """Job or workflow permissions."""
+    """Job or workflow permissions.
+
+    One field per GITHUB_TOKEN scope. A scope missing here is dropped by the
+    parser (with a warning), so its grant would vanish from reports and diffs.
+    """
 
     actions: PermissionLevel | None = None
+    attestations: PermissionLevel | None = None
     checks: PermissionLevel | None = None
     contents: PermissionLevel | None = None
     deployments: PermissionLevel | None = None
+    discussions: PermissionLevel | None = None
     id_token: PermissionLevel | None = None
     issues: PermissionLevel | None = None
+    models: PermissionLevel | None = None
     packages: PermissionLevel | None = None
     pages: PermissionLevel | None = None
     pull_requests: PermissionLevel | None = None
@@ -97,49 +108,52 @@ class Permissions(BaseModel):
     statuses: PermissionLevel | None = None
 
 
+# GitHub Actions accepts `${{ … }}` expressions in place of most scalar and
+# mapping values, so fields that take one also accept a plain string. Narrower
+# types made pydantic reject valid workflows, and a rejected workflow escaped
+# every policy rule. Env values may also be null (`FOO:` with no value).
+EnvMapping = dict[str, str | int | float | bool | None] | str
+
+
 class Container(BaseModel):
-    """Container configuration."""
+    """Job container or service container configuration."""
 
     image: str
     credentials: dict[str, str] | None = None
-    env: dict[str, str | int | float | bool] = Field(default_factory=dict)
-    ports: list[int] = Field(default_factory=list)
+    env: EnvMapping = Field(default_factory=dict)
+    # `host:container` mappings such as "5432:5432" are strings, bare ports ints.
+    ports: list[int | str] = Field(default_factory=list)
     volumes: list[str] = Field(default_factory=list)
     options: str | None = None
 
 
-class Service(BaseModel):
-    """Service container configuration."""
+class Service(Container):
+    """Service container: a Container plus its key under `services:`."""
 
     name: str
-    image: str
-    credentials: dict[str, str] | None = None
-    env: dict[str, str | int | float | bool] = Field(default_factory=dict)
-    ports: list[int] = Field(default_factory=list)
-    volumes: list[str] = Field(default_factory=list)
-    options: str | None = None
 
 
 class Strategy(BaseModel):
     """Job matrix strategy."""
 
-    matrix: dict[str, Any] = Field(default_factory=dict)
-    fail_fast: bool = True
-    max_parallel: int | None = None
+    matrix: dict[str, Any] | str = Field(default_factory=dict)
+    fail_fast: bool | str = True
+    max_parallel: int | str | None = None
 
 
 class JobMeta(BaseModel):
     """Job metadata."""
 
     name: str
-    runs_on: str | list[str]
+    # A label, a label list, or a runner-group mapping (`group:` / `labels:`).
+    runs_on: str | list[str] | dict[str, Any]
     needs: list[str] = Field(default_factory=list)
     if_condition: str | None = Field(default=None, alias="if")
     permissions: Permissions | None = None
     environment: str | dict[str, Any] | None = None
     concurrency: str | dict[str, Any] | None = None
-    timeout_minutes: int | None = None
-    continue_on_error: bool = False
+    timeout_minutes: int | float | str | None = None
+    continue_on_error: bool | str = False
     container: Container | None = None
     services: dict[str, Service] = Field(default_factory=dict)
     strategy: Strategy | None = None
@@ -152,7 +166,7 @@ class JobMeta(BaseModel):
     # Action tracking
     actions_used: list[ActionRef] = Field(default_factory=list)
     secrets_used: set[str] = Field(default_factory=set)
-    env_vars: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    env_vars: EnvMapping = Field(default_factory=dict)
 
 
 class ReusableContract(BaseModel):
@@ -171,13 +185,25 @@ class WorkflowMeta(BaseModel):
     triggers: list[str] = Field(default_factory=list)
     permissions: Permissions | None = None
     concurrency: str | dict[str, Any] | None = None
-    env: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    env: EnvMapping = Field(default_factory=dict)
     defaults: dict[str, Any] = Field(default_factory=dict)
     jobs: dict[str, JobMeta] = Field(default_factory=dict)
     is_reusable: bool = False
     reusable_contract: ReusableContract | None = None
     secrets_used: set[str] = Field(default_factory=set)
     actions_used: list[ActionRef] = Field(default_factory=list)
+
+
+class Violation(TypedDict):
+    """One policy violation, as written to violations.json.
+
+    Defined once so mypy checks every place a violation is built or read.
+    """
+
+    workflow: str
+    rule: str
+    severity: Literal["error", "warning"]
+    message: str
 
 
 class Policy(BaseModel):
@@ -243,14 +269,3 @@ class WorkflowDiff(BaseModel):
     path: str
     status: str  # added, removed, modified, unchanged
     changes: list[DiffEntry] = Field(default_factory=list)
-
-
-class AuditReport(BaseModel):
-    """Complete audit report."""
-
-    generated_at: datetime
-    repository: str
-    commit_sha: str | None = None
-    actions: dict[str, ActionManifest]
-    workflows: dict[str, WorkflowMeta]
-    policy_violations: list[dict[str, Any]] = Field(default_factory=list)

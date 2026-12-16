@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
+from collections.abc import Iterable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Any
 
 from ruamel.yaml import YAML
+from ruamel.yaml.constructor import SafeConstructor
+from ruamel.yaml.nodes import MappingNode, Node
 
 from ghaw_auditor.models import (
     ActionInput,
@@ -27,23 +32,209 @@ from ghaw_auditor.models import (
 
 logger = logging.getLogger(__name__)
 
+# Secret references are found inside expression bodies, not by matching a whole
+# `${{ secrets.NAME }}`: that missed `secrets.A || github.token`, `secrets['A']`
+# and `toJSON(secrets)`, which exposes every secret.
+#
+# One left-to-right pass over an expression body. A single-quoted string literal
+# (GitHub escapes a quote by doubling it) is consumed whole, so the text inside
+# `'secrets.FAKE'` or `'toJSON(secrets)'` is never read as a reference; matching
+# each pattern over the raw body recorded both. The index form `secrets['NAME']`
+# is the first alternative, so its quoted name is taken before a literal can be.
+# A property access (a dot, optional whitespace, a name) is consumed as one
+# token, so a `secrets` after a dot is a property of another object, never the
+# root context: `github.event.client_payload.secrets.TOKEN` counted as a secret
+# named TOKEN, and a one-character lookbehind still let `payload. secrets.TOKEN`
+# through, since the expression lexer allows whitespace around the dot.
+_SECRET_TOKEN_RE = re.compile(
+    r"\bsecrets\s*\[\s*['\"](?P<indexed>[^'\"]+)['\"]\s*\]"
+    r"|'(?:[^']|'')*'"
+    r"|\.\s*\w+"
+    r"|\bsecrets\s*\.\s*(?P<dotted>\w+)"
+    r"|(?P<all>\b(?i:tojson)\s*\(\s*secrets\s*\))"
+)
+
+# Recorded in `secrets_used` when an expression serialises the whole secrets
+# context (`toJSON(secrets)`): every secret is exposed, not a named one.
+ALL_SECRETS = "*"
+
+
+# What can end an expression: a quote, which starts or ends a string literal
+# (a doubled quote toggles twice), or a closing `}}`.
+_EXPRESSION_DELIMITER_RE = re.compile(r"'|\}\}")
+
+
+def _expressions(text: str) -> Iterator[str]:
+    """Yield the body of every `${{ … }}` expression in text, left to right.
+
+    An expression ends where GitHub's TemplateReader ends it: at the first `}}`
+    outside a single-quoted string literal, so `${{ '}} ${{ secrets.X }}' }}`
+    is one expression returning text, not a reference to X. An expression with
+    no end makes the whole scalar literal text to GitHub, so the scan stops.
+
+    Each character is passed once: a delimiter scan runs from an opening to its
+    end, and the next opening is searched from there. The lazy regex
+    `findall(r"\\$\\{\\{(.*?)\\}\\}")` this replaced rescanned the rest of the
+    string from every unclosed `${{`, about 15 s on a 64 KB scalar.
+    """
+    start = text.find("${{")
+    while start != -1:
+        in_string = False
+        for delimiter in _EXPRESSION_DELIMITER_RE.finditer(text, start + 3):
+            if delimiter[0] == "'":
+                in_string = not in_string
+            elif not in_string:
+                end = delimiter.start()
+                break
+        else:
+            return
+        yield text[start + 3 : end]
+        start = text.find("${{", end + 2)
+
+
+class _GitHubConstructor(SafeConstructor):
+    """Build YAML values the way GitHub's workflow parser reads them.
+
+    GitHub's reader (``YamlObjectReader`` in actions/runner) knows the YAML 1.2
+    core types only: null, boolean, number and string scalars. ruamel's safe
+    constructor also builds YAML 1.1 types, so a plain `2024-01-01` loaded as a
+    ``date`` and failed every string field: a workflow with
+    `env: {RELEASE: 2024-01-01}` was reported as unparseable and never checked,
+    though GitHub reads the value as the string it is.
+
+    GitHub ignores a tag on a collection, so `steps: !!pairs [uses: x/y@main]`
+    runs as an ordinary list of steps. ruamel built `!!pairs` as tuples,
+    `!!omap` as one mapping and `!!set` as a set, and the workflow was reported
+    as unparseable.
+
+    `!!binary` is refused, as GitHub refuses a scalar tag outside the core
+    schema. It loaded as ``bytes``, and bytes that are not UTF-8 aborted the
+    whole scan when the report was written, losing every other file's results.
+    """
+
+    def construct_by_node_kind(self, node: Node) -> Any:
+        """Build a tagged collection from its node kind, ignoring the tag."""
+        if isinstance(node, MappingNode):
+            return self.construct_yaml_map(node)
+        return self.construct_yaml_seq(node)
+
+
+_GitHubConstructor.add_constructor("tag:yaml.org,2002:timestamp", SafeConstructor.construct_yaml_str)
+_GitHubConstructor.add_constructor("tag:yaml.org,2002:binary", SafeConstructor.construct_undefined)
+for _tag in ("omap", "pairs", "set"):
+    _GitHubConstructor.add_constructor(f"tag:yaml.org,2002:{_tag}", _GitHubConstructor.construct_by_node_kind)
+
+# GitHub's limits on a parsed document, from actions/runner's workflow parser:
+# YamlObjectReader stops after 50,000 nodes and counts again the nodes an alias
+# replays, and ParseOptions.MaxResultSize caps the result at 10 MB, two bytes a
+# character. ruamel loads an alias as the same object, so
+# `aN: &aN [*aPrev, *aPrev]` loads at once and doubles at every level wherever
+# the value is written out: 841 bytes wrote a 1 GB workflows.json.
+_MAX_YAML_NODES = 50_000
+_MAX_YAML_CHARACTERS = 10 * 1024 * 1024 // 2
+
+
+def _expanded_size(value: Any, sizes: dict[int, tuple[int, int]], open_ids: set[int]) -> tuple[int, int]:
+    """Return the nodes and characters of value with every alias written out.
+
+    Nodes are counted as GitHub's reader counts them: one for a scalar, two
+    (start and end) for a collection. Each object is measured once, by
+    identity, so the walk is linear in the loaded document however far its
+    aliases expand. A collection met again while it is still being measured
+    contains itself, and its expansion never ends.
+    """
+    key = id(value)
+    if key in sizes:
+        return sizes[key]
+    if key in open_ids:
+        raise ValueError("a YAML alias refers to a collection that contains it; not read")
+    children: Iterable[Any]
+    if isinstance(value, dict):
+        children = chain(value, value.values())
+    elif isinstance(value, list | tuple):  # a tuple is a sequence used as a mapping key
+        children = value
+    else:
+        try:
+            text = value if isinstance(value, str) else str(value)
+        except ValueError:  # an int past sys.get_int_max_str_digits(); no report can hold it
+            raise ValueError(f"an integer has more than {sys.get_int_max_str_digits()} digits; not read") from None
+        sizes[key] = (1, len(text))
+        return sizes[key]
+    open_ids.add(key)
+    nodes, characters = 2, 0
+    for child in children:
+        child_nodes, child_characters = _expanded_size(child, sizes, open_ids)
+        nodes += child_nodes
+        characters += child_characters
+    open_ids.remove(key)
+    sizes[key] = (nodes, characters)
+    return sizes[key]
+
+
+def _check_expansion(data: Any) -> None:
+    """Refuse a document that GitHub would not read once its aliases are written out.
+
+    A recursive alias (`l: &l [*l]`) never finishes expanding; it crashed the
+    report writer with "Circular reference detected" and aborted the scan.
+    """
+    nodes, characters = _expanded_size(data, {}, set())
+    if nodes > _MAX_YAML_NODES:
+        raise ValueError(f"the document expands past GitHub's limit of {_MAX_YAML_NODES:,} YAML nodes; not read")
+    if characters > _MAX_YAML_CHARACTERS:
+        raise ValueError(f"the document expands past GitHub's limit of {_MAX_YAML_CHARACTERS:,} characters; not read")
+
 
 class Parser:
     """Parse workflow and action YAML files."""
 
     def __init__(self, repo_path: Path | None = None) -> None:
-        """Initialize parser."""
-        self.yaml = YAML(typ="safe")
-        self.repo_path = repo_path or Path.cwd()
+        """Initialize parser.
+
+        The path is resolved because Scanner yields resolved file paths; an
+        unresolved root reached through a symlink (macOS ``/var``) made every
+        ``relative_to`` call fail.
+        """
+        self.repo_path = (repo_path or Path.cwd()).resolve()
+
+    @staticmethod
+    def _load(content: str) -> Any:
+        """Parse YAML with a per-call loader.
+
+        ruamel's ``YAML`` instance keeps reader/scanner/parser state while
+        loading, and the resolver calls this parser from worker threads; a shared
+        instance made concurrent parses fail or return another document's data.
+        Values are built by :class:`_GitHubConstructor`, and a document that
+        expands past GitHub's limits is refused before anything walks it.
+        """
+        yaml = YAML(typ="safe")
+        yaml.Constructor = _GitHubConstructor
+        data = yaml.load(content)
+        _check_expansion(data)
+        return data
+
+    def _read(self, path: Path) -> str:
+        """Read a file of the repository, refusing one that resolves outside it.
+
+        Scanner paths are not resolved, so a workflow or action.yml symlinked
+        to a file outside the checkout was read like any other, and a YAML
+        error quoted a line of that file into parse_errors, the console and the
+        report. Symlinks that stay inside the repository are still followed.
+        The error names the repository path, never the target.
+        """
+        resolved = path.resolve()
+        if not resolved.is_relative_to(self.repo_path):
+            raise ValueError(f"{path.name} resolves outside the repository; not read")
+        with open(resolved, encoding="utf-8") as f:
+            return f.read()
 
     def parse_workflow(self, path: Path) -> WorkflowMeta:
         """Parse a workflow file."""
-        with open(path, encoding="utf-8") as f:
-            content = f.read()
-            data = self.yaml.load(content)
+        data = self._load(self._read(path))
 
         if not data:
             raise ValueError(f"Empty workflow file: {path}")
+        if not isinstance(data, dict):
+            raise ValueError(f"Workflow file must contain a YAML mapping: {path}")
 
         name = data.get("name", path.stem)
         triggers = self._extract_triggers(data.get("on", {}))
@@ -66,9 +257,9 @@ class Parser:
                         secrets=call_data.get("secrets", {}),
                     )
 
-        # Parse jobs
+        # Parse jobs. Workflow-level env and defaults can reference secrets too.
         jobs = {}
-        secrets_used: set[str] = set()
+        secrets_used: set[str] = self._extract_secrets([env, defaults])
         actions_used: list[ActionRef] = []
 
         jobs_data = data.get("jobs")
@@ -81,7 +272,7 @@ class Parser:
 
         return WorkflowMeta(
             name=name,
-            path=str(path.relative_to(self.repo_path)),
+            path=str(path.resolve().relative_to(self.repo_path)),
             triggers=triggers,
             permissions=permissions,
             concurrency=concurrency,
@@ -190,7 +381,7 @@ class Parser:
         actions_used = self._extract_job_actions(data, uses, is_reusable_call, path)
 
         # Extract secrets from entire job content
-        secrets_used: set[str] = set(self._extract_secrets(str(data)))
+        secrets_used: set[str] = self._extract_secrets(data)
 
         job_data = {
             "name": name,
@@ -309,40 +500,35 @@ class Parser:
 
         raise ValueError(f"Invalid reusable workflow reference: {uses}")
 
+    @staticmethod
+    def _container_fields(data: Any) -> dict[str, Any]:
+        """Map a `container:` or `services.<name>:` value onto Container fields.
+
+        A bare string is shorthand for the image. Shared by job containers and
+        service containers so the two cannot drift apart.
+        """
+        if isinstance(data, str):
+            return {"image": data}
+        return {
+            "image": data.get("image", ""),
+            "credentials": data.get("credentials"),
+            "env": data.get("env", {}),
+            "ports": data.get("ports", []),
+            "volumes": data.get("volumes", []),
+            "options": data.get("options"),
+        }
+
     def _parse_container(self, data: Any) -> Container | None:
         """Parse container configuration."""
         if data is None:
             return None
-        if isinstance(data, str):
-            return Container(image=data)
-        return Container(
-            image=data.get("image", ""),
-            credentials=data.get("credentials"),
-            env=data.get("env", {}),
-            ports=data.get("ports", []),
-            volumes=data.get("volumes", []),
-            options=data.get("options"),
-        )
+        return Container(**self._container_fields(data))
 
     def _parse_services(self, data: dict[str, Any] | None) -> dict[str, Service]:
         """Parse services."""
         if data is None:
             return {}
-        services = {}
-        for name, svc_data in data.items():
-            if isinstance(svc_data, str):
-                services[name] = Service(name=name, image=svc_data)
-            else:
-                services[name] = Service(
-                    name=name,
-                    image=svc_data.get("image", ""),
-                    credentials=svc_data.get("credentials"),
-                    env=svc_data.get("env", {}),
-                    ports=svc_data.get("ports", []),
-                    volumes=svc_data.get("volumes", []),
-                    options=svc_data.get("options"),
-                )
-        return services
+        return {name: Service(name=name, **self._container_fields(svc_data)) for name, svc_data in data.items()}
 
     def _parse_strategy(self, data: Any) -> Strategy | None:
         """Parse strategy."""
@@ -354,19 +540,41 @@ class Parser:
             max_parallel=data.get("max-parallel"),
         )
 
-    def _extract_secrets(self, content: str) -> set[str]:
-        """Extract secret references from content."""
-        secrets = set()
-        # Match ${{ secrets.NAME }}
-        pattern = r"\$\{\{\s*secrets\.(\w+)\s*\}\}"
-        for match in re.finditer(pattern, content):
-            secrets.add(match.group(1))
-        return secrets
+    @classmethod
+    def _iter_strings(cls, value: Any) -> Iterator[str]:
+        """Yield every string value in parsed YAML (mapping keys are not expressions).
+
+        Every path is walked, aliases included: :meth:`_load` refuses a document
+        that expands past GitHub's node limit, so the walk is bounded.
+        """
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict | list):
+            for item in value.values() if isinstance(value, dict) else value:
+                yield from cls._iter_strings(item)
+
+    def _extract_secrets(self, content: Any) -> set[str]:
+        """Collect secret names referenced in any `${{ … }}` expression in content.
+
+        ``content`` is parsed YAML (or a string). Every expression body is
+        searched, so `secrets.A || github.token` and `secrets['A']` count;
+        `toJSON(secrets)` adds :data:`ALL_SECRETS` because it exposes them all.
+        Text inside a string literal (`'secrets.A'`) reads no secret and counts
+        for nothing; see :data:`_SECRET_TOKEN_RE`.
+        """
+        found: set[str] = set()
+        for text in self._iter_strings(content):
+            for expression in _expressions(text):
+                for token in _SECRET_TOKEN_RE.finditer(expression):
+                    if token["all"]:
+                        found.add(ALL_SECRETS)
+                    elif name := token["indexed"] or token["dotted"]:
+                        found.add(name)
+        return found
 
     def parse_action(self, path: Path) -> ActionManifest:
         """Parse an action.yml file."""
-        with open(path, encoding="utf-8") as f:
-            content = f.read()
+        content = self._read(path)
 
         return self.parse_action_content(content, origin=str(path), default_name=path.parent.name)
 
@@ -376,7 +584,7 @@ class Parser:
         Lets remotely-fetched manifests be parsed without a temp file.
         ``origin`` is used only for error messages.
         """
-        data = self.yaml.load(content)
+        data = self._load(content)
 
         if not data:
             raise ValueError(f"Empty action file: {origin}")
@@ -413,6 +621,14 @@ class Parser:
         is_docker = using in ("docker", "Dockerfile")
         is_javascript = using.startswith("node")
 
+        # A composite action runs other actions; record them so policy can check
+        # what a workflow reaches through `uses: ./local-composite`.
+        actions_used: list[ActionRef] = []
+        if is_composite:
+            for step in runs.get("steps") or []:
+                if isinstance(step, dict) and "uses" in step:
+                    actions_used.append(self._parse_action_ref(step["uses"], Path(origin)))
+
         return ActionManifest(
             name=name,
             description=description,
@@ -424,4 +640,5 @@ class Parser:
             is_composite=is_composite,
             is_docker=is_docker,
             is_javascript=is_javascript,
+            actions_used=actions_used,
         )

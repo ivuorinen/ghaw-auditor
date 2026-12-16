@@ -3,6 +3,11 @@ name: PR
 
 on:
   pull_request:
+  push:
+    branches: [main]
+
+# Deny by default; each job grants only what it needs.
+permissions: {}
 
 jobs:
   test:
@@ -11,11 +16,13 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked --extra dev
 
       - name: Run tests
         run: uv run -m pytest --cov
@@ -23,8 +30,25 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
+      - name: Format
+        run: uv run ruff format --check .
+
       - name: Type check
         run: uv run mypy .
+
+  pre-commit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Run pre-commit hooks
+        run: uvx pre-commit@4.7.0 run --all-files --show-diff-on-failure
 
   audit:
     runs-on: ubuntu-latest
@@ -32,14 +56,16 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install dependencies
-        run: uv sync
+        run: uv sync --locked
 
       - name: Audit workflows
-        run: uv run ghaw-auditor scan --repo . --output audit-results
+        run: uv run ghaw-auditor scan --repo . --output audit-results --enforce
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

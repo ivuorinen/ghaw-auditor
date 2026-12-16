@@ -142,3 +142,17 @@ def test_analyze_containers_and_services() -> None:
     # Should count containers and services
     assert analysis["containers"]["jobs_with_containers"] == 2
     assert analysis["containers"]["jobs_with_services"] == 2
+
+
+def test_analyze_runners_skips_reusable_calls_and_counts_runner_groups() -> None:
+    """A reusable-workflow call has no runner; a runner-group mapping counts under its string form."""
+    workflow = WorkflowMeta(
+        name="w",
+        path="w.yml",
+        jobs={
+            "call": JobMeta(name="call", runs_on="", uses="org/repo/.github/workflows/x.yml@v1"),
+            "grp": JobMeta(name="grp", runs_on={"group": "g"}),
+        },
+    )
+
+    assert Analyzer().analyze_workflows({"w.yml": workflow}, {})["runners"] == {"{'group': 'g'}": 1}

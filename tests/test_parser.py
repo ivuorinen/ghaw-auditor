@@ -1,11 +1,15 @@
 """Tests for parser module."""
 
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
+from ruamel.yaml.constructor import ConstructorError
 
-from ghaw_auditor.models import ActionType, PermissionLevel
-from ghaw_auditor.parser import Parser
+from ghaw_auditor.models import ActionType, PermissionLevel, WorkflowMeta
+from ghaw_auditor.parser import Parser, _check_expansion, _expressions
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
@@ -13,7 +17,7 @@ FIXTURES_DIR = Path(__file__).parent / "fixtures"
 def test_parser_initialization() -> None:
     """Test parser can be initialized."""
     parser = Parser(Path.cwd())
-    assert parser.yaml is not None
+    assert parser.repo_path == Path.cwd().resolve()
 
 
 # ============================================================================
@@ -52,6 +56,7 @@ def test_parse_complex_workflow() -> None:
     assert workflow.permissions.pull_requests == PermissionLevel.WRITE
 
     # Environment variables
+    assert isinstance(workflow.env, dict)
     assert workflow.env["NODE_ENV"] == "production"
     assert workflow.env["API_URL"] == "https://api.example.com"
 
@@ -193,8 +198,8 @@ def test_extract_secrets() -> None:
     parser = Parser(Path.cwd())
     content = """
     env:
-      TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      API_KEY: ${{ secrets.API_KEY }}
+        TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        API_KEY: ${{ secrets.API_KEY }}
     """
     secrets = parser._extract_secrets(content)
 
@@ -367,6 +372,7 @@ def test_parse_container_dict() -> None:
     assert container is not None
     assert container.image == "node:20"
     assert container.credentials == {"username": "user", "password": "pass"}
+    assert isinstance(container.env, dict)
     assert container.env["NODE_ENV"] == "test"
     assert container.ports == [8080]
     assert container.volumes == ["/tmp:/tmp"]
@@ -652,21 +658,22 @@ def test_parse_workflow_with_boolean_and_number_env(tmp_path: Path) -> None:
 name: Test
 on: push
 env:
-  STRING_VAR: "hello"
-  BOOL_VAR: true
-  NUMBER_VAR: 42
-  FLOAT_VAR: 3.14
+    STRING_VAR: "hello"
+    BOOL_VAR: true
+    NUMBER_VAR: 42
+    FLOAT_VAR: 3.14
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo test
+    test:
+        runs-on: ubuntu-latest
+        steps:
+            - run: echo test
 """
     )
 
     parser = Parser(tmp_path)
     workflow = parser.parse_workflow(workflow_file)
 
+    assert isinstance(workflow.env, dict)
     assert workflow.env["STRING_VAR"] == "hello"
     assert workflow.env["BOOL_VAR"] is True
     assert workflow.env["NUMBER_VAR"] == 42
@@ -813,3 +820,348 @@ def test_permission_scope_with_no_value_is_skipped() -> None:
     assert perms is not None
     assert perms.contents is None
     assert perms.issues == PermissionLevel.WRITE
+
+
+# ============================================================================
+# Real-world syntax, composite references, thread safety, symlinked roots
+# ============================================================================
+
+_REAL_WORLD_CASES: dict[str, tuple[str, Callable[[WorkflowMeta], bool]]] = {
+    "continue_on_error_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    continue-on-error: ${{ matrix.experimental }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].continue_on_error == "${{ matrix.experimental }}",
+    ),
+    "timeout_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    timeout-minutes: ${{ inputs.t }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].timeout_minutes == "${{ inputs.t }}",
+    ),
+    "runs_on_group": (
+        "jobs:\n  t:\n    runs-on:\n      group: my-runners\n      labels: [linux]\n    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].runs_on == {"group": "my-runners", "labels": ["linux"]},
+    ),
+    "service_port_mapping": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    services:\n      pg:\n        image: postgres\n"
+        "        ports:\n          - 5432:5432\n          - 6379\n    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].services["pg"].ports == ["5432:5432", 6379],
+    ),
+    "fail_fast_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: ${{ github.event_name == 'push' }}\n"
+        "      matrix: {a: [1]}\n    steps:\n      - run: echo\n",
+        lambda w: (
+            w.jobs["t"].strategy is not None and w.jobs["t"].strategy.fail_fast == "${{ github.event_name == 'push' }}"
+        ),
+    ),
+    "matrix_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix: ${{ fromJSON(needs.a.outputs.m) }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: (
+            w.jobs["t"].strategy is not None and w.jobs["t"].strategy.matrix == "${{ fromJSON(needs.a.outputs.m) }}"
+        ),
+    ),
+    "job_env_expression": (
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    env: ${{ fromJSON(inputs.env) }}\n"
+        "    steps:\n      - run: echo\n",
+        lambda w: w.jobs["t"].env_vars == "${{ fromJSON(inputs.env) }}",
+    ),
+    "workflow_env_null_value": (
+        "env:\n  FOO:\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n",
+        lambda w: w.env == {"FOO": None},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_REAL_WORLD_CASES))
+def test_parser_accepts_valid_github_actions_syntax(case: str, tmp_path: Path) -> None:
+    """Valid syntax the models used to reject parses and keeps its value verbatim.
+
+    Each of these raised ValidationError before, and a workflow that failed to
+    parse escaped every policy rule.
+    """
+    body, check = _REAL_WORLD_CASES[case]
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text("on: push\n" + body)
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert check(workflow)
+
+
+def test_parse_workflow_rejects_non_mapping_document(tmp_path: Path) -> None:
+    """A YAML list is not a workflow; the error names the problem instead of an AttributeError."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text("- a\n- b\n")
+
+    with pytest.raises(ValueError, match="must contain a YAML mapping"):
+        Parser(tmp_path).parse_workflow(workflow_file)
+
+
+def test_plain_dates_load_as_the_strings_github_reads(tmp_path: Path) -> None:
+    """GitHub has no timestamp type; a date in a string field failed the whole workflow."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(
+        "name: 2024-01-01\non: push\nenv:\n  RELEASE: 2024-01-02\n"
+        "jobs:\n  j:\n    runs-on: 2024-01-03\n    env:\n      AT: 2024-01-04T10:00:00Z\n"
+        "    steps:\n      - run: echo\n"
+    )
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert workflow.name == "2024-01-01"
+    assert workflow.env == {"RELEASE": "2024-01-02"}
+    assert workflow.jobs["j"].runs_on == "2024-01-03"
+    assert workflow.jobs["j"].env_vars == {"AT": "2024-01-04T10:00:00Z"}
+
+
+@pytest.mark.parametrize("tag", ["!!pairs", "!!omap"])
+def test_tagged_step_lists_are_read_as_github_reads_them(tmp_path: Path, tag: str) -> None:
+    """GitHub ignores a collection's tag; a tagged step list still runs its actions."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(
+        f"on: push\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps: {tag}\n"
+        "      - uses: evil/action@main\n      - run: echo ${{ secrets.HIDDEN }}\n"
+    )
+
+    job = Parser(tmp_path).parse_workflow(workflow_file).jobs["j"]
+
+    assert [(a.owner, a.repo, a.ref) for a in job.actions_used] == [("evil", "action", "main")]
+    assert job.secrets_used == {"HIDDEN"}
+
+
+def test_a_tagged_set_is_read_as_a_mapping() -> None:
+    """`!!set {A}` is a mapping of A to null to GitHub, not a Python set."""
+    assert Parser._load("env: !!set {A, B}\n") == {"env": {"A": None, "B": None}}
+
+
+def test_binary_scalars_are_refused_as_github_refuses_them() -> None:
+    """`!!binary` is outside the core schema GitHub reads; non-UTF-8 bytes broke the report."""
+    with pytest.raises(ConstructorError, match="tag:yaml.org,2002:binary"):
+        Parser._load("x: !!binary /w==\n")
+
+
+def test_composite_action_records_step_references() -> None:
+    """A composite action's step `uses:` are recorded so policy can follow them."""
+    manifest = Parser(Path.cwd()).parse_action_content(
+        "name: setup\nruns:\n  using: composite\n  steps:\n    - run: echo\n"
+        "    - uses: evil/action@main\n    - uses: ./.github/actions/inner\n",
+        origin=".github/actions/setup/action.yml",
+    )
+
+    assert [a.canonical_key() for a in manifest.actions_used] == [
+        "evil/action@main",
+        "local:./.github/actions/inner",
+    ]
+
+
+def test_non_composite_action_records_no_step_references() -> None:
+    """Only composite actions run other actions."""
+    manifest = Parser(Path.cwd()).parse_action_content(
+        "name: js\nruns:\n  using: node20\n  main: index.js\n", origin="action.yml"
+    )
+
+    assert manifest.actions_used == []
+
+
+def test_parser_is_safe_to_share_across_threads() -> None:
+    """The resolver calls one Parser from a thread pool; each parse returns its own document.
+
+    A shared ruamel YAML instance made about half of these fail or return
+    another manifest's inputs at 4 workers.
+    """
+    parser = Parser(Path.cwd())
+
+    def manifest(i: int) -> str:
+        inputs = "".join(f"  in{j}:\n    description: input {j} of action {i}\n" for j in range(20))
+        return f"name: action-{i}\ninputs:\n{inputs}runs:\n  using: node20\n  main: x.js\n"
+
+    def parse(i: int) -> tuple[str, int, bool]:
+        result = parser.parse_action_content(manifest(i), origin=str(i))
+        own = all((v.description or "").endswith(f"of action {i}") for v in result.inputs.values())
+        return result.name, len(result.inputs), own
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(parse, range(200)))
+
+    assert results == [(f"action-{i}", 20, True) for i in range(200)]
+
+
+def test_parser_accepts_repository_reached_through_symlink(tmp_path: Path) -> None:
+    """A repo path containing a symlink resolves to the same relative workflow path."""
+    real = tmp_path / "real"
+    workflows = real / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    workflow_file = workflows / "ci.yml"
+    workflow_file.write_text("on: push\njobs: {}\n")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+
+    parser = Parser(link)
+
+    assert parser.parse_workflow(link / ".github" / "workflows" / "ci.yml").path == ".github/workflows/ci.yml"
+    assert parser.parse_workflow(workflow_file).path == ".github/workflows/ci.yml"
+
+
+def test_secret_extraction_covers_every_expression_form(tmp_path: Path) -> None:
+    """Fallbacks, index syntax, toJSON(secrets) and workflow-level env all count."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(
+        "on: push\n"
+        "env:\n  TOP: ${{ secrets.TOP_LEVEL }}\n"
+        "jobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: echo\n        env:\n"
+        "          A: ${{ secrets.DEPLOY_KEY || github.token }}\n"
+        "          B: ${{ secrets['NPM_TOKEN'] }}\n"
+        "      - run: echo '${{ toJSON(secrets) }}'\n"
+        "      - run: echo\n        with:\n          args: ['${{ secrets.IN_LIST }}']\n"
+    )
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert workflow.secrets_used == {"TOP_LEVEL", "DEPLOY_KEY", "NPM_TOKEN", "IN_LIST", "*"}
+
+
+def test_string_literals_in_expressions_are_not_secret_references() -> None:
+    """`'secrets.X'` and `'toJSON(secrets)'` are text; indexed and argument references still count."""
+    content = {
+        "A": "${{ 'secrets.FAKE' }}",
+        "B": "${{ 'toJSON(secrets)' }}",
+        "C": "${{ 'it''s secrets.QUOTED' }}",
+        "D": "${{ secrets['REAL'] }}",
+        "E": "${{ format('{0}', secrets.ALSO) }}",
+        "F": "${{ TOJSON(secrets) }}",
+    }
+
+    assert Parser(Path.cwd())._extract_secrets(content) == {"REAL", "ALSO", "*"}
+
+
+def test_only_the_root_secrets_context_counts() -> None:
+    """A property named `secrets` on another object (webhook data) is not the secrets context."""
+    content = {
+        "A": "${{ github.event.client_payload.secrets.TOKEN }}",
+        "B": "${{ github.event.client_payload.secrets['KEY'] }}",
+        "C": "${{ fromJSON(inputs.cfg).secrets.X || secrets.ROOT }}",
+        "D": "${{ github.event.client_payload. secrets.SPACED }}",
+        "E": "${{ github.event.client_payload .\n secrets['SPACED_KEY'] }}",
+        "F": "${{ secrets . ALSO_ROOT }}",
+    }
+
+    assert Parser(Path.cwd())._extract_secrets(content) == {"ROOT", "ALSO_ROOT"}
+
+
+def test_expression_scan_finds_bodies_as_the_regex_did() -> None:
+    """Leftmost, non-overlapping, closed at the first `}}`; unclosed tails are dropped."""
+    text = "${{}} a ${{ x ${{ secrets.A }} b ${{ secrets.B }}} c ${{ unclosed"
+
+    assert list(_expressions(text)) == ["", " x ${{ secrets.A ", " secrets.B "]
+
+
+@pytest.mark.parametrize(
+    ("text", "bodies"),
+    [
+        pytest.param("${{ '}} ${{ x }}' }}", [" '}} ${{ x }}' "], id="close-inside-a-literal"),
+        pytest.param("${{ 'it''s }}' }} ${{ y }}", [" 'it''s }}' ", " y "], id="doubled-quote"),
+        pytest.param("${{ 'a' }}${{ 'b' }}", [" 'a' ", " 'b' "], id="adjacent"),
+        pytest.param("${{ 'never closed }} ${{ y }}", [], id="unclosed-literal"),
+    ],
+)
+def test_an_expression_ends_at_the_first_close_outside_a_string(text: str, bodies: list[str]) -> None:
+    """As GitHub's TemplateReader reads it; an unclosed expression makes the scalar literal text."""
+    assert list(_expressions(text)) == bodies
+
+
+def test_a_close_inside_a_string_literal_reads_no_secret() -> None:
+    """`'}} ${{ secrets.FAKE }}'` is text inside one expression, not a second expression."""
+    content = {
+        "A": "${{ '}} ${{ secrets.FAKE }}' }}",
+        "B": "${{ 'it''s }}' || secrets.REAL }}",
+    }
+
+    assert Parser(Path.cwd())._extract_secrets(content) == {"REAL"}
+
+
+def test_string_literals_are_scanned_in_linear_time() -> None:
+    """Many closed expressions, then quotes that never close, are each passed once."""
+    text = "${{ 'a''b' }} " * 30_000 + "${{ " + "''" * 100_000 + "'"
+    started = time.perf_counter()
+
+    assert len(list(_expressions(text))) == 30_000
+    assert time.perf_counter() - started < 1.0
+
+
+def test_aliases_that_expand_past_githubs_node_limit_are_refused() -> None:
+    """Each level of `aN: &aN [*aPrev, *aPrev]` doubles; 841 bytes wrote a 1 GB workflows.json."""
+    lines = ["a0: &a0 [x]"] + [f"a{i}: &a{i} [*a{i - 1}, *a{i - 1}]" for i in range(1, 31)]
+    started = time.perf_counter()
+
+    with pytest.raises(ValueError, match="limit of 50,000 YAML nodes"):
+        Parser._load("\n".join(lines))
+    assert time.perf_counter() - started < 1.0
+
+
+def test_a_long_scalar_aliased_past_githubs_size_limit_is_refused() -> None:
+    """5,300 aliases of a 1,000-character string are 5.3 MB of text from 22 KB of YAML."""
+    document = "s: &s " + "x" * 1000 + "\nl: [" + ", ".join(["*s"] * 5300) + "]\n"
+
+    with pytest.raises(ValueError, match="limit of 5,242,880 characters"):
+        Parser._load(document)
+
+
+@pytest.mark.parametrize("document", ["l: &l [*l]\n", "m: &m {self: *m}\n"])
+def test_a_recursive_alias_is_refused(document: str) -> None:
+    """It never finishes expanding; the report writer crashed on it and aborted the scan."""
+    with pytest.raises(ValueError, match="refers to a collection that contains it"):
+        Parser._load(document)
+
+
+def test_an_integer_too_long_to_write_is_refused() -> None:
+    """Python reads a hex integer of any length but cannot write past 4300 digits as text."""
+    with pytest.raises(ValueError, match="digits; not read"):
+        Parser._load("i: 0x" + "F" * 5000 + "\n")
+
+
+def test_githubs_limits_are_inclusive() -> None:
+    """A document at a limit loads; one more node or character is refused."""
+    # {"l": [...]} is two nodes for the mapping, one for its key and two for the list.
+    _check_expansion({"l": ["x"] * 49_995})
+    with pytest.raises(ValueError, match="YAML nodes"):
+        _check_expansion({"l": ["x"] * 49_996})
+    # The key "l" is one character; 5,120 items of 1,024 make 5 MiB more.
+    _check_expansion({"l": ["x" * 1024] * 5119 + ["x" * 1023]})
+    with pytest.raises(ValueError, match="characters"):
+        _check_expansion({"l": ["x" * 1024] * 5120})
+
+
+def test_a_sequence_used_as_a_key_counts_its_items() -> None:
+    """ruamel loads `? [a, b]` as a tuple key; its items are written out like a list's."""
+    # The mapping is two nodes, the value one, the tuple two plus its items.
+    _check_expansion({("x",) * 49_995: "v"})
+    with pytest.raises(ValueError, match="YAML nodes"):
+        _check_expansion({("x",) * 49_996: "v"})
+
+
+def test_anchors_within_githubs_limits_load() -> None:
+    """Reusing an anchor is valid workflow YAML; only its expansion is bounded."""
+    data = Parser._load("d: &d {runs-on: x}\na: *d\nb: *d\n")
+
+    assert data["a"] == data["b"] == {"runs-on": "x"}
+
+
+def test_unclosed_expressions_are_scanned_in_linear_time() -> None:
+    """300 KB of unclosed `${{` returns at once; the lazy regex was quadratic (~15 s at 64 KB)."""
+    started = time.perf_counter()
+
+    assert Parser(Path.cwd())._extract_secrets("${{" * 100_000) == set()
+    assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize("scope", ["attestations", "discussions", "models"])
+def test_newer_permission_scopes_are_kept(scope: str, tmp_path: Path) -> None:
+    """Scopes GitHub added later are parsed instead of dropped as unrecognised."""
+    workflow_file = tmp_path / "w.yml"
+    workflow_file.write_text(f"on: push\npermissions:\n  {scope}: read\njobs: {{}}\n")
+
+    workflow = Parser(tmp_path).parse_workflow(workflow_file)
+
+    assert workflow.permissions is not None
+    assert getattr(workflow.permissions, scope) == PermissionLevel.READ

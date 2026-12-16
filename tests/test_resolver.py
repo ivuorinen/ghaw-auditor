@@ -1,6 +1,10 @@
 """Tests for resolver with mocked API."""
 
+import sqlite3
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from pathlib import Path
+from typing import Any
 from unittest.mock import Mock, patch
 
 import pytest
@@ -20,16 +24,18 @@ def mock_github_client() -> Mock:
 name: Test Action
 description: A test action
 runs:
-  using: node20
-  main: index.js
+    using: node20
+    main: index.js
 """
     return client
 
 
 @pytest.fixture
-def temp_cache(tmp_path: Path) -> Cache:
-    """Create temporary cache."""
-    return Cache(tmp_path / "cache")
+def temp_cache(tmp_path: Path) -> Iterator[Cache]:
+    """Create a temporary cache and close its database after the test."""
+    cache = Cache(tmp_path / "cache")
+    yield cache
+    cache.close()
 
 
 def test_resolver_initialization(mock_github_client: Mock, temp_cache: Cache, tmp_path: Path) -> None:
@@ -72,11 +78,11 @@ def test_resolve_local_action(mock_github_client: Mock, temp_cache: Cache, tmp_p
         """name: Custom Action
 description: Local action
 runs:
-  using: composite
-  steps:
-    - name: Test step
-      run: echo test
-      shell: bash
+    using: composite
+    steps:
+        -   name: Test step
+            run: echo test
+            shell: bash
 """
     )
 
@@ -200,8 +206,11 @@ def test_resolve_monorepo_action(mock_github_client: Mock, temp_cache: Cache, tm
 
     key, manifest = resolver._resolve_github_action(action)
 
-    # Should try to fetch subdir/action/action.yml
+    # Should fetch subdir/action/action.yml, then parse and key the result.
     mock_github_client.get_file_content.assert_called_with("owner", "repo", "subdir/action/action.yml", "abc123def456")
+    assert key == "owner/repo@abc123def456"
+    assert manifest is not None
+    assert manifest.name == "Test Action"
 
 
 def test_resolve_action_unknown_type(mock_github_client: Mock, temp_cache: Cache, tmp_path: Path) -> None:
@@ -490,10 +499,10 @@ def test_resolve_action_local_type(mock_github_client: Mock, temp_cache: Cache, 
 name: My Action
 description: Test action
 runs:
-  using: composite
-  steps:
-    - run: echo test
-      shell: bash
+    using: composite
+    steps:
+        -   run: echo test
+            shell: bash
 """)
 
     resolver = Resolver(mock_github_client, temp_cache, tmp_path)
@@ -522,10 +531,10 @@ def test_resolve_local_action_file_path_success(mock_github_client: Mock, temp_c
 name: File Path Action
 description: Test action via file path
 runs:
-  using: composite
-  steps:
-    - run: echo test
-      shell: bash
+    using: composite
+    steps:
+        -   run: echo test
+            shell: bash
 """)
 
     resolver = Resolver(mock_github_client, temp_cache, tmp_path)
@@ -659,3 +668,89 @@ def test_resolve_github_action_reports_missing_manifest_on_double_404(
 
     assert manifest is None
     assert "manifest not found" in caplog.text.lower()
+
+
+def test_rate_limit_reason_reaches_last_failures(tmp_path: Path) -> None:
+    """A rate-limited ref or manifest lookup is recorded as a rate limit, not as a bare HTTP 403."""
+    import httpx
+
+    from ghaw_auditor.github_client import RateLimitError
+
+    request = httpx.Request("GET", "https://api.github.com/x")
+    response = httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, request=request)
+
+    def ref_sha(owner: str, repo: str, ref: str) -> str:
+        """Rate-limit the `o` owner's ref lookup; resolve every other ref."""
+        if owner == "o":
+            raise RateLimitError("GitHub API rate limit exceeded: o/r@v1", request=request, response=response)
+        return "b" * 40
+
+    client = Mock(
+        get_ref_sha=Mock(side_effect=ref_sha),
+        get_file_content=Mock(
+            side_effect=RateLimitError(
+                "GitHub API rate limit exceeded: p/q/action.yml", request=request, response=response
+            )
+        ),
+    )
+    cache = Mock(get=Mock(return_value=None), set=Mock(), make_key=Mock(side_effect=lambda *parts: ":".join(parts)))
+    resolver = Resolver(client, cache, tmp_path)
+
+    resolver.resolve_actions(
+        [
+            ActionRef(type=ActionType.GITHUB, owner="o", repo="r", ref="v1", source_file="w.yml"),
+            ActionRef(type=ActionType.GITHUB, owner="p", repo="q", ref="v1", source_file="w.yml"),
+        ]
+    )
+
+    assert resolver.last_failures == {
+        "o/r@v1": "ref lookup failed: GitHub API rate limit exceeded: o/r@v1",
+        "p/q@v1": "GitHub API rate limit exceeded: p/q/action.yml",
+    }
+
+
+class _InlineExecutor:
+    """ThreadPoolExecutor stand-in that runs each task inside submit.
+
+    Makes the worker finish before submit returns, the interleaving in which a
+    key read after submit already sees the worker's resolved_sha.
+    """
+
+    def __init__(self, max_workers: int) -> None:
+        """Accept and ignore the pool size."""
+
+    def __enter__(self) -> "_InlineExecutor":
+        """Enter the executor context."""
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        """Nothing to shut down."""
+
+    def submit(self, fn: Callable[..., Any], *args: Any) -> Future[Any]:
+        """Run fn now and return its already-completed future."""
+        future: Future[Any] = Future()
+        try:
+            future.set_result(fn(*args))
+        except Exception as e:
+            future.set_exception(e)
+        return future
+
+
+def test_failure_is_recorded_under_the_tag_key_when_the_worker_finishes_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after resolved_sha is set still lands under `owner/repo@v1`, not the SHA key."""
+    monkeypatch.setattr("ghaw_auditor.resolver.ThreadPoolExecutor", _InlineExecutor)
+    client = Mock(get_ref_sha=Mock(return_value="b" * 40))
+    cache = Mock(
+        get=Mock(side_effect=[None, sqlite3.OperationalError("disk I/O error")]),
+        set=Mock(),
+        make_key=Mock(return_value="k"),
+    )
+    resolver = Resolver(client, cache, tmp_path)
+    action = ActionRef(type=ActionType.GITHUB, owner="o", repo="r", ref="v1", source_file="w.yml")
+
+    resolver.resolve_actions([action])
+
+    assert action.resolved_sha == "b" * 40
+    assert resolver.last_failures == {"o/r@v1": "disk I/O error"}
